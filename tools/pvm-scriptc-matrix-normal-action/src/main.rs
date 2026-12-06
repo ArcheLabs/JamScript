@@ -1,5 +1,9 @@
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signer, SigningKey};
+use fips204::{
+    ml_dsa_65,
+    traits::{KeyGen, SerDes, Signer as MlDsaSigner},
+};
 use jamscript_codec::{encode as encode_value, Value};
 use jamscript_ir::{action_selector, FieldIr, TypeIr};
 use jamscript_protocol::SignedActionV2;
@@ -67,6 +71,7 @@ fn main() -> Result<()> {
     println!("ED25519_DIRECT_ACTION=APPLIED");
     println!("SIGNED_ACTION_V2_ED25519_PVM=PASS");
     println!("MATRIX_ED25519_DIRECT_OWNERSHIP_PVM=PASS");
+    run_ml_dsa_65_action(&engine, &artifact)?;
 
     let delegated_payload = encode_value(&TypeIr::Ownership, &Value::Ownership(master.clone()))?;
     let delegated = signed_action("delegatedOwnership", &device_key, delegated_payload)?;
@@ -117,6 +122,54 @@ fn main() -> Result<()> {
     println!("UNCLASSIFIED_PVM_TRAP=0");
     println!("SERVICE_ARTIFACT_BLAKE2={artifact_digest}");
     println!("MATRIX_NORMAL_ACTION_PVM=PASS");
+    Ok(())
+}
+
+fn run_ml_dsa_65_action(engine: &Engine, artifact: &[u8]) -> Result<()> {
+    let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[7; 32]);
+    let controller = Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec())?;
+    let mut action = SignedActionV2::unsigned(
+        NETWORK_DOMAIN,
+        ServiceKeyV1::new(SERVICE_KEY),
+        action_selector("directOwnership"),
+        controller,
+        None,
+        0,
+        100,
+        Vec::new(),
+    )?;
+    action.authorization_proof = secret_key
+        .try_sign_with_seed(
+            &[8; 32],
+            &action.signing_message()?,
+            b"JAMSCRIPT_OWNERSHIP_ACTION_V1",
+        )
+        .map_err(anyhow::Error::msg)?
+        .to_vec();
+    let valid = action.encode()?;
+    let keys = plan_action(engine, artifact, &valid, FullState::empty())?;
+    let output = refine_action(engine, artifact, &valid, FullState::empty(), &keys)?;
+    require_applied(&output, "direct ML-DSA-65 ownership")?;
+    println!("ML_DSA_65_VALID_PVM=PASS");
+
+    for proof in [
+        {
+            let mut modified = action.authorization_proof.clone();
+            modified[0] ^= 1;
+            modified
+        },
+        action.authorization_proof[..action.authorization_proof.len() - 1].to_vec(),
+    ] {
+        action.authorization_proof = proof;
+        let invalid = action.encode()?;
+        let output = refine_action(engine, artifact, &invalid, FullState::empty(), &keys)?;
+        require_abort(
+            &output,
+            jamscript_runtime_core::RuntimeError::InvalidOwnershipAuthorization.code(),
+            "invalid ML-DSA-65 ownership",
+        )?;
+    }
+    println!("ML_DSA_65_INVALID_PVM=PASS");
     Ok(())
 }
 
@@ -830,6 +883,12 @@ fn invoke(
             instance.gas()
         );
     }
+    if ownership_kind == "ML_DSA_65" || ownership_kind == "ED25519" {
+        println!(
+            "PVM_GAS_USED ownership={ownership_kind} export={export} gas={}",
+            PVM_GAS - instance.gas()
+        );
+    }
     let pointer = instance.reg(Reg::A0) as u32;
     let length = instance.reg(Reg::A1) as u32;
     Ok(instance.read_memory(pointer, length)?)
@@ -935,6 +994,7 @@ fn signed_controller_kind(action: &[u8]) -> Result<&'static str> {
         OwnershipKind::Secp256k1Key => "SECP256K1",
         OwnershipKind::Secp256k1Keccak20 => "EVM",
         OwnershipKind::MulticryptoAccount32 => "MULTICRYPTO",
+        OwnershipKind::MlDsa65 => "ML_DSA_65",
     })
 }
 

@@ -2031,6 +2031,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
+ "fips204",
  "jamscript-codec",
  "jamscript-ir",
  "jamscript-protocol",
