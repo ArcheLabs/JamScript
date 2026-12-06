@@ -9,7 +9,8 @@ use jamscript_ir::{action_selector, FieldIr, TypeIr};
 use jamscript_protocol::SignedActionV2;
 use ownership_core::{Ownership, OwnershipKind};
 use polkavm::{
-    BackendKind, CallError, Config, Engine, Linker, MemoryAccessError, Module, ModuleConfig,
+    BackendKind, CallError, Config, Engine, GasMeteringKind, Linker, MemoryAccessError, Module,
+    ModuleConfig,
     ProgramBlob, ProgramCounter, Reg,
 };
 use service_runtime_core::{
@@ -806,7 +807,9 @@ fn invoke(
     selector: &[u8; 8],
     ownership_kind: &str,
 ) -> Result<Vec<u8>> {
-    let module = Module::new(engine, &ModuleConfig::new(), artifact.to_vec().into())?;
+    let mut config = ModuleConfig::new();
+    config.set_gas_metering(Some(GasMeteringKind::Sync));
+    let module = Module::new(engine, &config, artifact.to_vec().into())?;
     let mut linker: Linker<(), MemoryAccessError> = Linker::new();
     let input_for_fetch = input.to_vec();
     linker.define_untyped("minijam_fetch", move |caller| {
