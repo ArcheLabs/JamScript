@@ -11,3 +11,4 @@ export * from "./ownership/index.js";
 export * from "./signers/evm.js";
 export * from "./signers/polkadot.js";
 export * from "./signers/solana.js";
+export * from "./signers/ml-dsa-65.js";

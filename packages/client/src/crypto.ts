@@ -19,7 +19,10 @@ export const OWNERSHIP_KIND = {
   SECP256K1_KEY: 2,
   SECP256K1_KECCAK20: 3,
   MULTICRYPTO_ACCOUNT32: 4,
+  ML_DSA_65: 5,
 } as const;
+
+export const ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
 
 export type OwnershipKind = typeof OWNERSHIP_KIND[keyof typeof OWNERSHIP_KIND];
 
@@ -92,7 +95,9 @@ function byte(value: number): Uint8Array {
 function ownershipPublicLength(kind: OwnershipKind): number {
   if (kind === OWNERSHIP_KIND.SECP256K1_KEY) return 33;
   if (kind === OWNERSHIP_KIND.SECP256K1_KECCAK20) return 20;
-  return 32;
+  if (kind === OWNERSHIP_KIND.ML_DSA_65) return ML_DSA_65_PUBLIC_KEY_BYTES;
+  if (kind === 0 || kind === 1 || kind === 4) return 32;
+  throw new Error("unsupported Ownership kind");
 }
 
 export function encodeOwnership(ownership: Ownership): Uint8Array {
@@ -109,7 +114,6 @@ export function encodeOwnership(ownership: Ownership): Uint8Array {
 export function decodeOwnership(bytes: Uint8Array): Ownership {
   if (bytes.length < 4 || bytes.length > MAX_OWNERSHIP_BYTES || bytes[0] !== 1) throw new Error("invalid Ownership encoding");
   const kind = bytes[1] as OwnershipKind;
-  if (kind < 0 || kind > 4) throw new Error("unsupported Ownership kind");
   const length = bytes[2] | (bytes[3] << 8);
   if (length !== ownershipPublicLength(kind) || bytes.length !== 4 + length) throw new Error("invalid Ownership length");
   if (kind === OWNERSHIP_KIND.SECP256K1_KEY && bytes[4] !== 2 && bytes[4] !== 3) {
