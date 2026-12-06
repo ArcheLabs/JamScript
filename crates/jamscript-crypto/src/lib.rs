@@ -352,7 +352,9 @@ mod tests {
             verify_ownership(&ownership, &signature, b"different action"),
             Err(CryptoError::MlDsa65VerificationFailed)
         );
-        let wrong_context = secret_key.try_sign_with_seed(&[8; 32], message, b"").unwrap();
+        let wrong_context = secret_key
+            .try_sign_with_seed(&[8; 32], message, b"")
+            .unwrap();
         assert_eq!(
             verify_ownership(&ownership, &wrong_context, message),
             Err(CryptoError::MlDsa65VerificationFailed)

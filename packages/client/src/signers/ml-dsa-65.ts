@@ -26,6 +26,12 @@ export class MlDsa65OwnershipSigner implements OwnershipSigner {
     return new MlDsa65OwnershipSigner(secretKey, publicKey);
   }
 
+  static fromSeed(seed: Uint8Array): MlDsa65OwnershipSigner {
+    if (seed.length !== 32) throw new Error("invalid ML-DSA-65 seed length");
+    const { secretKey, publicKey } = ml_dsa65.keygen(seed);
+    return new MlDsa65OwnershipSigner(secretKey, publicKey);
+  }
+
   static fromSecretKey(secretKey: Uint8Array): MlDsa65OwnershipSigner {
     if (secretKey.length !== ML_DSA_65_SECRET_KEY_BYTES) {
       throw new Error("invalid ML-DSA-65 secret key length");
