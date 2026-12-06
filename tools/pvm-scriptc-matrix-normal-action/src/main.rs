@@ -230,7 +230,7 @@ fn run_locus_transfer(
         artifact,
         controller,
         controller,
-        controller_key,
+        |payload| signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload),
         "LOCUS_DIRECT_TRANSFER",
     )?;
     run_locus_transfer_case(
@@ -238,11 +238,51 @@ fn run_locus_transfer(
         artifact,
         subject,
         controller,
-        controller_key,
+        |payload| signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload),
         "MATRIX_TRANSFER",
     )?;
+    run_locus_pqc_transfers(engine, artifact, subject)?;
     run_locus_create_pool(engine, artifact, subject, controller, controller_key)?;
     run_locus_swap(engine, artifact, subject, controller, controller_key)
+}
+
+fn run_locus_pqc_transfers(engine: &Engine, artifact: &[u8], subject: &Ownership) -> Result<()> {
+    let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[9; 32]);
+    let controller = Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec())?;
+    for (owner, marker) in [
+        (&controller, "LOCUS_PQC_DIRECT_TRANSFER"),
+        (subject, "LOCUS_PQC_DELEGATED_TRANSFER"),
+    ] {
+        run_locus_transfer_case(
+            engine,
+            artifact,
+            owner,
+            &controller,
+            |payload| {
+                let mut action = SignedActionV2::unsigned(
+                    NETWORK_DOMAIN,
+                    ServiceKeyV1::new(LOCUS_SERVICE_KEY),
+                    action_selector("transfer"),
+                    controller.clone(),
+                    None,
+                    0,
+                    100,
+                    payload,
+                )?;
+                action.authorization_proof = secret_key
+                    .try_sign_with_seed(
+                        &[8; 32],
+                        &action.signing_message()?,
+                        b"JAMSCRIPT_OWNERSHIP_ACTION_V1",
+                    )
+                    .map_err(anyhow::Error::msg)?
+                    .to_vec();
+                Ok(action.encode()?)
+            },
+            marker,
+        )?;
+    }
+    Ok(())
 }
 
 fn run_locus_transfer_case(
@@ -250,7 +290,7 @@ fn run_locus_transfer_case(
     artifact: &[u8],
     subject: &Ownership,
     controller: &Ownership,
-    controller_key: &SigningKey,
+    sign_payload: impl FnOnce(Vec<u8>) -> Result<Vec<u8>>,
     marker: &str,
 ) -> Result<()> {
     const ASSET_ID: [u8; 32] = [0x73; 32];
@@ -297,7 +337,7 @@ fn run_locus_transfer_case(
             ("amount".into(), Value::Unsigned(TRANSFER_AMOUNT)),
         ]),
     )?;
-    let signed = signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload)?;
+    let signed = sign_payload(payload)?;
 
     let grant_key = controller_grant_key_for(LOCUS_GRANT_SCHEMA, subject, controller)?;
     let asset_key = application_key_v1(b"locus.asset.v2", &ASSET_ID)
