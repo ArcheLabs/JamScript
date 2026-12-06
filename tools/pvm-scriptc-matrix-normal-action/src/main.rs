@@ -782,7 +782,14 @@ fn refine_action(
         ownership_kind,
     )?;
     RuntimeRefineOutputV1::decode(&output)
-        .map_err(|error| anyhow::anyhow!("decoding PVM action receipt: {error:?}"))
+        .map_err(|error| {
+            let prefix = &output[..output.len().min(32)];
+            anyhow::anyhow!(
+                "decoding PVM action receipt: {error:?}; length={} prefix={}",
+                output.len(),
+                hex(prefix)
+            )
+        })
 }
 
 fn state_witness(state: &FullState, keys: &[Vec<u8>]) -> Result<ManagedStateWitnessV1> {
