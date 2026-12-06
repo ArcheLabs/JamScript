@@ -18,6 +18,7 @@ pub enum OwnershipKind {
     Secp256k1Key = 2,
     Secp256k1Keccak20 = 3,
     MulticryptoAccount32 = 4,
+    MlDsa65 = 5,
 }
 
 impl TryFrom<u8> for OwnershipKind {
@@ -30,6 +31,7 @@ impl TryFrom<u8> for OwnershipKind {
             2 => Ok(Self::Secp256k1Key),
             3 => Ok(Self::Secp256k1Keccak20),
             4 => Ok(Self::MulticryptoAccount32),
+            5 => Ok(Self::MlDsa65),
             _ => Err(OwnershipError::UnsupportedKind(value)),
         }
     }
@@ -41,6 +43,7 @@ impl OwnershipKind {
             Self::Ed25519Key | Self::Sr25519Key | Self::MulticryptoAccount32 => 32,
             Self::Secp256k1Key => 33,
             Self::Secp256k1Keccak20 => 20,
+            Self::MlDsa65 => 1952,
         }
     }
 }
