@@ -28,8 +28,9 @@ const LOCUS_SERVICE_KEY: [u8; 32] = [
 const NETWORK_DOMAIN: [u8; 32] = [0; 32];
 const GRANT_SCHEMA: &[u8] = b"test.controller-grant.v1";
 const LOCUS_GRANT_SCHEMA: &[u8] = b"locus.controller-grant.v1";
-// Match the production PvmApplication planner/refine budget exactly.
-const PVM_GAS: i64 = 5_000_000;
+// Match PVM_PREFLIGHT_GAS_LIMIT and the pinned Stage-1 work-item refine ceiling.
+const PVM_GAS: i64 = 1_000_000_000;
+const PQC_GAS_TARGET: i64 = PVM_GAS / 2;
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
@@ -933,11 +934,12 @@ fn invoke(
             instance.gas()
         );
     }
+    let gas_used = PVM_GAS - instance.gas();
     if ownership_kind == "ML_DSA_65" || ownership_kind == "ED25519" {
-        println!(
-            "PVM_GAS_USED ownership={ownership_kind} export={export} gas={}",
-            PVM_GAS - instance.gas()
-        );
+        println!("PVM_GAS_USED ownership={ownership_kind} export={export} gas={gas_used}");
+    }
+    if ownership_kind == "ML_DSA_65" && gas_used > PQC_GAS_TARGET {
+        bail!("PQC {export} used {gas_used} gas, above the {PQC_GAS_TARGET} preview target");
     }
     let pointer = instance.reg(Reg::A0) as u32;
     let length = instance.reg(Reg::A1) as u32;
