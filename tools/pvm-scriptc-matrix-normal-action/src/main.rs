@@ -165,11 +165,15 @@ fn run_ml_dsa_65_action(engine: &Engine, artifact: &[u8]) -> Result<()> {
         action.authorization_proof = proof;
         let invalid = action.encode()?;
         let output = refine_action(engine, artifact, &invalid, FullState::empty(), &keys)?;
-        require_abort(
+        require_error_receipt(
             &output,
+            ActionStatusV1::Rejected,
             jamscript_runtime_core::RuntimeError::InvalidOwnershipAuthorization.code(),
             "invalid ML-DSA-65 ownership",
         )?;
+        if output.parent_root != output.new_root {
+            bail!("invalid ML-DSA-65 ownership changed the state root");
+        }
     }
     println!("ML_DSA_65_INVALID_PVM=PASS");
     Ok(())
@@ -1017,13 +1021,22 @@ fn require_applied(output: &RuntimeRefineOutputV1, label: &str) -> Result<()> {
 }
 
 fn require_abort(output: &RuntimeRefineOutputV1, expected: u32, label: &str) -> Result<()> {
+    require_error_receipt(output, ActionStatusV1::Failed, expected, label)
+}
+
+fn require_error_receipt(
+    output: &RuntimeRefineOutputV1,
+    expected_status: ActionStatusV1,
+    expected_code: u32,
+    label: &str,
+) -> Result<()> {
     let receipt = output
         .receipts
         .first()
         .context("PVM output has no receipt")?;
-    if receipt.status != ActionStatusV1::Failed || receipt.error_code != Some(expected) {
+    if receipt.status != expected_status || receipt.error_code != Some(expected_code) {
         bail!(
-            "{label}: expected structured abort {expected}, got {:?}/{:?}",
+            "{label}: expected {expected_status:?}/{expected_code}, got {:?}/{:?}",
             receipt.status,
             receipt.error_code
         );
