@@ -150,6 +150,8 @@ jobs:
           npm --prefix locus-pvm-fixture ci --ignore-scripts --no-audit --no-fund
       - name: Build and execute Matrix Ownership adapter inside PVM
         shell: bash
+        env:
+          LOCUS_PQC_ARTIFACT_DIR: ${{ github.ref_name == 'codex/pqc-preview' && format('{0}/locus-pqc-candidate', runner.temp) || '' }}
         run: |
           set -euo pipefail
           ./tools/release/setup-host-build-env-linux.sh "${RUNNER_TEMP}/host.env"
@@ -173,6 +175,15 @@ jobs:
             JAMSCRIPT_LLVM_AR="${JAMSCRIPT_LLVM_AR}" \
             JAMSCRIPT_TEST_CLI="${GITHUB_WORKSPACE}/target/release/jams" \
             ./scripts/test-guest-memory-pvm.sh
+
+      - name: Upload tested Locus PQC deployment candidate
+        if: github.ref_name == 'codex/pqc-preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: locus-pqc-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/locus-pqc-candidate/
+          include-hidden-files: true
+          if-no-files-found: error
 
   native-producer-smoke:
     name: Native producer smoke (${{ matrix.platform }})

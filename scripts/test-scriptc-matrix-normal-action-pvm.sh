@@ -26,9 +26,25 @@ if [[ -n "${LOCUS_ROOT:-}" ]]; then
   }
   node "${LOCUS_ROOT}/scripts/bundle-service.mjs" \
     "${LOCUS_ROOT}" "${RUN_ROOT}/locus-project"
+  identity="${RUN_ROOT}/locus-project/.jamscript/service.json"
+  locus_service_key="$(node --input-type=module - "${identity}" <<'NODE'
+import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const path = process.argv[2];
+const identity = JSON.parse(readFileSync(path, "utf8"));
+if (process.env.LOCUS_PQC_ARTIFACT_DIR) {
+  identity.serviceKey = "0x" + randomBytes(32).toString("hex");
+  identity.instanceId = "0x" + randomBytes(32).toString("hex");
+  writeFileSync(path, JSON.stringify(identity, null, 2) + "\n");
+}
+if (!/^0x[0-9a-f]{64}$/i.test(identity.serviceKey)) throw new Error("Invalid Locus service key");
+process.stdout.write(identity.serviceKey);
+NODE
+)"
   "${JAMS}" build "${RUN_ROOT}/locus-project" --output "${RUN_ROOT}/locus-dist"
   test -s "${RUN_ROOT}/locus-dist/service.pvm"
-  locus_artifact+=("${RUN_ROOT}/locus-dist/service.pvm")
+  locus_artifact+=("${RUN_ROOT}/locus-dist/service.pvm" "${locus_service_key}")
 fi
 
 log="${RUN_ROOT}/matrix-normal-action.log"
@@ -74,3 +90,11 @@ fi
 for marker in "${markers[@]}"; do
   grep -Fxq "${marker}" "${log}"
 done
+
+if [[ -n "${LOCUS_PQC_ARTIFACT_DIR:-}" ]]; then
+  test -s "${RUN_ROOT}/locus-dist/service.blob"
+  test -s "${RUN_ROOT}/locus-dist/checksums.json"
+  mkdir -p "${LOCUS_PQC_ARTIFACT_DIR}"
+  cp -R "${RUN_ROOT}/locus-project" "${RUN_ROOT}/locus-dist" "${LOCUS_PQC_ARTIFACT_DIR}/"
+  cp "${log}" "${LOCUS_PQC_ARTIFACT_DIR}/"
+fi

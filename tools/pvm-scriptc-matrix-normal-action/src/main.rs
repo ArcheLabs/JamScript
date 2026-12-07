@@ -21,10 +21,6 @@ use service_runtime_state::FullState;
 use std::{env, fs, path::PathBuf};
 
 const SERVICE_KEY: [u8; 32] = [0x44; 32];
-const LOCUS_SERVICE_KEY: [u8; 32] = [
-    0x2c, 0x6c, 0xc0, 0xeb, 0x8b, 0x41, 0x9f, 0xdf, 0x4e, 0xd3, 0x29, 0x0d, 0x33, 0xad, 0xb8, 0x30,
-    0x62, 0x8f, 0x00, 0x0f, 0x54, 0xd0, 0x30, 0x18, 0x13, 0x0f, 0xcc, 0x19, 0xbd, 0xd2, 0x49, 0xfc,
-];
 const NETWORK_DOMAIN: [u8; 32] = [0; 32];
 const GRANT_SCHEMA: &[u8] = b"test.controller-grant.v1";
 const LOCUS_GRANT_SCHEMA: &[u8] = b"locus.controller-grant.v1";
@@ -37,10 +33,17 @@ fn main() -> Result<()> {
     let artifact_path = args
         .next()
         .map(PathBuf::from)
-        .context("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm]")?;
-    let locus_artifact_path = args.next().map(PathBuf::from);
+        .context("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm locus-service-key]")?;
+    let locus_artifact = match args.next() {
+        Some(path) => {
+            let key = args.next().context("missing Locus service key")?;
+            let key = key.to_str().context("Locus service key is not UTF-8")?;
+            Some((PathBuf::from(path), parse_service_key(key)?))
+        }
+        None => None,
+    };
     if args.next().is_some() {
-        bail!("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm]");
+        bail!("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm locus-service-key]");
     }
     let artifact =
         fs::read(&artifact_path).with_context(|| format!("reading {}", artifact_path.display()))?;
@@ -115,10 +118,10 @@ fn main() -> Result<()> {
     println!("MATRIX_UNAUTHORIZED_CONTROLLER=ABORT_5001");
     println!("MATRIX_REVOKED_CONTROLLER=ABORT_5001");
 
-    if let Some(locus_artifact_path) = locus_artifact_path {
+    if let Some((locus_artifact_path, locus_service_key)) = locus_artifact {
         let locus_artifact = fs::read(&locus_artifact_path)
             .with_context(|| format!("reading {}", locus_artifact_path.display()))?;
-        run_locus_transfer(&engine, &locus_artifact, &master, &device, &device_key)?;
+        run_locus_transfer(&engine, &locus_artifact, locus_service_key, &master, &device, &device_key)?;
     }
 
     println!("UNCLASSIFIED_PVM_TRAP=0");
@@ -224,6 +227,7 @@ fn controller_grant_key_for(
 fn run_locus_transfer(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_key: &SigningKey,
@@ -235,7 +239,7 @@ fn run_locus_transfer(
         artifact,
         controller,
         controller,
-        |payload| signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload),
+        |payload| signed_action_for(service_key, "transfer", controller_key, payload),
         "LOCUS_DIRECT_TRANSFER",
     )?;
     run_locus_transfer_case(
@@ -243,15 +247,20 @@ fn run_locus_transfer(
         artifact,
         subject,
         controller,
-        |payload| signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload),
+        |payload| signed_action_for(service_key, "transfer", controller_key, payload),
         "MATRIX_TRANSFER",
     )?;
-    run_locus_pqc_transfers(engine, artifact, subject)?;
-    run_locus_create_pool(engine, artifact, subject, controller, controller_key)?;
-    run_locus_swap(engine, artifact, subject, controller, controller_key)
+    run_locus_pqc_transfers(engine, artifact, service_key, subject)?;
+    run_locus_create_pool(engine, artifact, service_key, subject, controller, controller_key)?;
+    run_locus_swap(engine, artifact, service_key, subject, controller, controller_key)
 }
 
-fn run_locus_pqc_transfers(engine: &Engine, artifact: &[u8], subject: &Ownership) -> Result<()> {
+fn run_locus_pqc_transfers(
+    engine: &Engine,
+    artifact: &[u8],
+    service_key: [u8; 32],
+    subject: &Ownership,
+) -> Result<()> {
     let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[9; 32]);
     let controller = Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec())?;
     for (owner, marker) in [
@@ -266,7 +275,7 @@ fn run_locus_pqc_transfers(engine: &Engine, artifact: &[u8], subject: &Ownership
             |payload| {
                 let mut action = SignedActionV2::unsigned(
                     NETWORK_DOMAIN,
-                    ServiceKeyV1::new(LOCUS_SERVICE_KEY),
+                    ServiceKeyV1::new(service_key),
                     action_selector("transfer"),
                     controller.clone(),
                     None,
@@ -451,6 +460,7 @@ fn locus_balance_key(asset_id: &[u8; 32], owner_key: &[u8; 32]) -> Result<Vec<u8
 fn run_locus_create_pool(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_signing_key: &SigningKey,
@@ -495,7 +505,7 @@ fn run_locus_create_pool(
         ]),
     )?;
     let action = signed_action_for(
-        LOCUS_SERVICE_KEY,
+        service_key,
         "createPool",
         controller_signing_key,
         payload,
@@ -548,6 +558,7 @@ fn run_locus_create_pool(
 fn run_locus_swap(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_signing_key: &SigningKey,
@@ -592,7 +603,7 @@ fn run_locus_swap(
         ]),
     )?;
     let action = signed_action_for(
-        LOCUS_SERVICE_KEY,
+        service_key,
         "swapExactIn",
         controller_signing_key,
         payload,
@@ -1071,4 +1082,16 @@ fn make_engine() -> Result<Engine> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn parse_service_key(value: &str) -> Result<[u8; 32]> {
+    let value = value.strip_prefix("0x").context("missing service key prefix")?;
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("Locus service key must contain 32 hex-encoded bytes");
+    }
+    let mut bytes = [0; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)?;
+    }
+    Ok(bytes)
 }
