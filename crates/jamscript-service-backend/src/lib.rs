@@ -1041,6 +1041,15 @@ impl PvmApplication {
         if output == [0] || RuntimeRefineOutputV1::decode(&output).is_ok() {
             return Ok(PlannerResult::default());
         }
+        if env_u64("MINIJAM_E2E_DIAGNOSTICS", 0) == 1 {
+            let guest_code = <[u8; 4]>::try_from(output.as_slice())
+                .ok()
+                .map(u32::from_le_bytes);
+            eprintln!(
+                "PVM_PLAN_REJECTED serviceId={service_id:?} outputBytes={} guestCode={guest_code:?}",
+                output.len()
+            );
+        }
         Err(BackendError::Planner(PlannerError::ApplicationRejected))
     }
 
@@ -2372,18 +2381,8 @@ impl BackendEngine {
                 }
             }
         }
-        let parent_root = match self.network.service_storage_at(
-            &context,
-            service_id,
-            service_runtime_core::MANAGED_STATE_COMMITMENT_KEY_V1,
-        )? {
-            Some(bytes) => {
-                service_runtime_core::ManagedStateCommitmentV1::decode(&bytes)
-                    .map_err(BackendError::Wire)?
-                    .root
-            }
-            None => EMPTY_STATE_ROOT_V1,
-        };
+        let parent_root =
+            managed_root_at(self.network.as_ref(), &context, service_id)?.unwrap_or(EMPTY_STATE_ROOT_V1);
         if state.current_root(service_id)? != parent_root {
             return Err(BackendError::StateNotMaterialized);
         }
@@ -2468,11 +2467,36 @@ impl BackendEngine {
                 );
             }
         }
+        // Formal only accepts the current finalized anchor. Planning and local
+        // refine can span multiple blocks, even if the witnessed state is stable.
+        let submission_context = self.network.finalized_context()?;
+        if submission_context != context {
+            if params.get("context").is_some_and(Value::is_object)
+                || submission_context.block_number <= context.block_number
+                || submission_context.slot < context.slot
+                || managed_root_at(self.network.as_ref(), &submission_context, service_id)?
+                    .unwrap_or(EMPTY_STATE_ROOT_V1) != parent_root
+            {
+                return Err(BackendError::StaleContext);
+            }
+            for witness in &input.external_state {
+                if managed_root_at(self.network.as_ref(), &submission_context, witness.service_id)?
+                    != Some(witness.managed_state.parent_root)
+                {
+                    return Err(BackendError::StaleContext);
+                }
+            }
+        }
+        if prediction.transition_valid_until
+            .is_some_and(|valid_until| u64::from(submission_context.slot) > valid_until)
+        {
+            return Err(BackendError::StaleContext);
+        }
         let mut forwarded = params;
         forwarded["context"] = json!({
-            "blockHash": hash_hex(&context.block_hash),
-            "stateRoot": hash_hex(&context.state_root),
-            "slot": context.slot,
+            "blockHash": hash_hex(&submission_context.block_hash),
+            "stateRoot": hash_hex(&submission_context.state_root),
+            "slot": submission_context.slot,
         });
         forwarded["payloadBase64"] = Value::String(BASE64.encode(&encoded));
         Ok((forwarded, prediction, service_id))
@@ -2605,6 +2629,25 @@ fn canonical_action_receipts(receipts: &[service_runtime_core::ActionReceiptV1])
     )
 }
 
+fn managed_root_at(
+    network: &dyn BackendNetwork,
+    context: &FinalizedContextV1,
+    service_id: u32,
+) -> Result<Option<StateRoot>, BackendError> {
+    network
+        .service_storage_at(
+            context,
+            service_id,
+            service_runtime_core::MANAGED_STATE_COMMITMENT_KEY_V1,
+        )?
+        .map(|bytes| {
+            service_runtime_core::ManagedStateCommitmentV1::decode(&bytes)
+                .map(|commitment| commitment.root)
+                .map_err(BackendError::Wire)
+        })
+        .transpose()
+}
+
 fn build_external_witnesses(
     state: &BackendState,
     network: &dyn BackendNetwork,
@@ -2615,20 +2658,12 @@ fn build_external_witnesses(
         .iter()
         .map(|(service_id, keys)| {
             let record = state.registry.get(*service_id)?.clone();
-            let commitment = network
-                .service_storage_at(
-                    context,
-                    *service_id,
-                    service_runtime_core::MANAGED_STATE_COMMITMENT_KEY_V1,
-                )?
+            let root = managed_root_at(network, context, *service_id)?
                 .ok_or_else(|| {
                     BackendError::Rpc(format!(
                         "external Service {service_id} has no finalized managed-state commitment"
                     ))
                 })?;
-            let root = service_runtime_core::ManagedStateCommitmentV1::decode(&commitment)
-                .map_err(BackendError::Wire)?
-                .root;
             if state.current_root(*service_id)? != root {
                 return Err(BackendError::StateNotMaterialized);
             }
