@@ -290,6 +290,11 @@ pub extern "C" fn minijam_accumulate() {{
     let init_input = unsafe {{ core::slice::from_raw_parts(init_pointer as *const u8, init_size) }};
     let (authoritative_tick, _sid, _items_count) =
         match decode_accumulate_init_input(init_input) {{ Ok(value) => value, Err(_) => return }};
+    // Accumulation runs in a fresh guest, and decoding a transition can allocate.
+    if !service_runtime_guest::guest_support::reset_runtime(
+        GuestMemoryBudgetV1 {{ heap_initial_bytes: {heap_initial_bytes}, heap_max_bytes: {heap_max_bytes} }},
+        GuestFaultStageV1::Invocation,
+    ) {{ return; }}
     let mut current = read_current_commitment().unwrap_or(service_runtime_core::EMPTY_STATE_ROOT_V1);
     let mut advanced = false;
     let count = unsafe {{ minijam_result_count() }};
@@ -1326,6 +1331,9 @@ mod tests {
         assert!(!source.contains("minijam_accumulate(init_input"));
         assert!(accumulate.contains("core::arch::asm!"));
         assert!(accumulate.contains("decode_accumulate_init_input"));
+        let heap_init = accumulate.find("guest_support::reset_runtime").unwrap();
+        let decode_result = accumulate.find("decode_transition_header").unwrap();
+        assert!(heap_init < decode_result);
         assert_eq!(accumulate.matches("minijam_storage_write").count(), 1);
         assert!(!accumulate.contains("nonce_key"));
         assert!(!accumulate.contains("application_key_v1"));
