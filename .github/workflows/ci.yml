@@ -129,6 +129,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ArcheLabs/locus
+          ref: 9c3d16888a1fff7bb780185f9cf366b293b3d330
+          path: locus-pvm-fixture
       - uses: actions/setup-node@v4
         with:
           node-version-file: toolchains/scriptc/NODE_VERSION
@@ -142,8 +147,11 @@ jobs:
         run: |
           npm --prefix toolchains/scriptc ci --ignore-scripts --no-audit --no-fund
           npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
+          npm --prefix locus-pvm-fixture ci --ignore-scripts --no-audit --no-fund
       - name: Build and execute Matrix Ownership adapter inside PVM
         shell: bash
+        env:
+          LOCUS_PQC_ARTIFACT_DIR: ${{ github.ref_name == 'codex/pqc-preview' && format('{0}/locus-pqc-candidate', runner.temp) || '' }}
         run: |
           set -euo pipefail
           ./tools/release/setup-host-build-env-linux.sh "${RUNNER_TEMP}/host.env"
@@ -160,7 +168,22 @@ jobs:
             JAMSCRIPT_CLANG="${JAMSCRIPT_CLANG}" \
             JAMSCRIPT_LLVM_AR="${JAMSCRIPT_LLVM_AR}" \
             JAMSCRIPT_TEST_CLI="${GITHUB_WORKSPACE}/target/release/jams" \
+            LOCUS_ROOT="${GITHUB_WORKSPACE}/locus-pvm-fixture" \
+            ./scripts/test-scriptc-matrix-normal-action-pvm.sh
+          JAMSCRIPT_DEV_TOOLCHAIN=1 \
+            JAMSCRIPT_CLANG="${JAMSCRIPT_CLANG}" \
+            JAMSCRIPT_LLVM_AR="${JAMSCRIPT_LLVM_AR}" \
+            JAMSCRIPT_TEST_CLI="${GITHUB_WORKSPACE}/target/release/jams" \
             ./scripts/test-guest-memory-pvm.sh
+
+      - name: Upload tested Locus PQC deployment candidate
+        if: github.ref_name == 'codex/pqc-preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: locus-pqc-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/locus-pqc-candidate/
+          include-hidden-files: true
+          if-no-files-found: error
 
   native-producer-smoke:
     name: Native producer smoke (${{ matrix.platform }})

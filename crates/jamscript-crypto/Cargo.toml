@@ -9,6 +9,7 @@ default = ["std"]
 std = ["schnorrkel/std", "thiserror/std"]
 
 [dependencies]
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
 blake2b_simd.workspace = true
 ed25519-dalek.workspace = true
 k256.workspace = true

@@ -1,11 +1,16 @@
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signer, SigningKey};
+use fips204::{
+    ml_dsa_65,
+    traits::{KeyGen, SerDes, Signer as MlDsaSigner},
+};
 use jamscript_codec::{encode as encode_value, Value};
 use jamscript_ir::{action_selector, FieldIr, TypeIr};
 use jamscript_protocol::SignedActionV2;
 use ownership_core::{Ownership, OwnershipKind};
 use polkavm::{
-    BackendKind, CallError, Config, Engine, Linker, MemoryAccessError, Module, ModuleConfig,
+    BackendKind, CallError, Config, Engine, GasMeteringKind, Linker, MemoryAccessError, Module,
+    ModuleConfig,
     ProgramBlob, ProgramCounter, Reg,
 };
 use service_runtime_core::{
@@ -16,25 +21,29 @@ use service_runtime_state::FullState;
 use std::{env, fs, path::PathBuf};
 
 const SERVICE_KEY: [u8; 32] = [0x44; 32];
-const LOCUS_SERVICE_KEY: [u8; 32] = [
-    0x5b, 0x98, 0x2e, 0xff, 0xef, 0x6c, 0x8f, 0x72, 0x18, 0x52, 0x78, 0x33, 0x76, 0x23, 0x95, 0xb7,
-    0xa8, 0x59, 0x60, 0x6b, 0x81, 0x51, 0x36, 0x38, 0xb5, 0x45, 0xfd, 0x48, 0x35, 0xe4, 0x7d, 0xa2,
-];
 const NETWORK_DOMAIN: [u8; 32] = [0; 32];
 const GRANT_SCHEMA: &[u8] = b"test.controller-grant.v1";
 const LOCUS_GRANT_SCHEMA: &[u8] = b"locus.controller-grant.v1";
-// Match the production PvmApplication planner/refine budget exactly.
-const PVM_GAS: i64 = 5_000_000;
+// Match PVM_PREFLIGHT_GAS_LIMIT and the pinned Stage-1 work-item refine ceiling.
+const PVM_GAS: i64 = 1_000_000_000;
+const PQC_GAS_TARGET: i64 = PVM_GAS / 2;
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let artifact_path = args
         .next()
         .map(PathBuf::from)
-        .context("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm]")?;
-    let locus_artifact_path = args.next().map(PathBuf::from);
+        .context("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm locus-service-key]")?;
+    let locus_artifact = match args.next() {
+        Some(path) => {
+            let key = args.next().context("missing Locus service key")?;
+            let key = key.to_str().context("Locus service key is not UTF-8")?;
+            Some((PathBuf::from(path), parse_service_key(key)?))
+        }
+        None => None,
+    };
     if args.next().is_some() {
-        bail!("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm]");
+        bail!("usage: pvm-scriptc-matrix-normal-action <probe.pvm> [locus.pvm locus-service-key]");
     }
     let artifact =
         fs::read(&artifact_path).with_context(|| format!("reading {}", artifact_path.display()))?;
@@ -67,6 +76,7 @@ fn main() -> Result<()> {
     println!("ED25519_DIRECT_ACTION=APPLIED");
     println!("SIGNED_ACTION_V2_ED25519_PVM=PASS");
     println!("MATRIX_ED25519_DIRECT_OWNERSHIP_PVM=PASS");
+    run_ml_dsa_65_action(&engine, &artifact)?;
 
     let delegated_payload = encode_value(&TypeIr::Ownership, &Value::Ownership(master.clone()))?;
     let delegated = signed_action("delegatedOwnership", &device_key, delegated_payload)?;
@@ -108,15 +118,67 @@ fn main() -> Result<()> {
     println!("MATRIX_UNAUTHORIZED_CONTROLLER=ABORT_5001");
     println!("MATRIX_REVOKED_CONTROLLER=ABORT_5001");
 
-    if let Some(locus_artifact_path) = locus_artifact_path {
+    if let Some((locus_artifact_path, locus_service_key)) = locus_artifact {
         let locus_artifact = fs::read(&locus_artifact_path)
             .with_context(|| format!("reading {}", locus_artifact_path.display()))?;
-        run_locus_transfer(&engine, &locus_artifact, &master, &device, &device_key)?;
+        run_locus_transfer(&engine, &locus_artifact, locus_service_key, &master, &device, &device_key)?;
     }
 
     println!("UNCLASSIFIED_PVM_TRAP=0");
     println!("SERVICE_ARTIFACT_BLAKE2={artifact_digest}");
     println!("MATRIX_NORMAL_ACTION_PVM=PASS");
+    Ok(())
+}
+
+fn run_ml_dsa_65_action(engine: &Engine, artifact: &[u8]) -> Result<()> {
+    let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[7; 32]);
+    let controller = Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec())?;
+    let mut action = SignedActionV2::unsigned(
+        NETWORK_DOMAIN,
+        ServiceKeyV1::new(SERVICE_KEY),
+        action_selector("directOwnership"),
+        controller,
+        None,
+        0,
+        100,
+        Vec::new(),
+    )?;
+    action.authorization_proof = secret_key
+        .try_sign_with_seed(
+            &[8; 32],
+            &action.signing_message()?,
+            b"JAMSCRIPT_OWNERSHIP_ACTION_V1",
+        )
+        .map_err(anyhow::Error::msg)?
+        .to_vec();
+    let valid = action.encode()?;
+    let keys = plan_action(engine, artifact, &valid, FullState::empty())?;
+    let output = refine_action(engine, artifact, &valid, FullState::empty(), &keys)?;
+    require_applied(&output, "direct ML-DSA-65 ownership")?;
+    println!("ML_DSA_65_VALID_PVM=PASS");
+
+    for proof in [
+        {
+            let mut modified = action.authorization_proof.clone();
+            modified[0] ^= 1;
+            modified
+        },
+        action.authorization_proof[..action.authorization_proof.len() - 1].to_vec(),
+    ] {
+        action.authorization_proof = proof;
+        let invalid = action.encode()?;
+        let output = refine_action(engine, artifact, &invalid, FullState::empty(), &keys)?;
+        require_error_receipt(
+            &output,
+            ActionStatusV1::Rejected,
+            jamscript_runtime_core::RuntimeError::InvalidOwnershipAuthorization.code(),
+            "invalid ML-DSA-65 ownership",
+        )?;
+        if output.parent_root != output.new_root {
+            bail!("invalid ML-DSA-65 ownership changed the state root");
+        }
+    }
+    println!("ML_DSA_65_INVALID_PVM=PASS");
     Ok(())
 }
 
@@ -165,6 +227,7 @@ fn controller_grant_key_for(
 fn run_locus_transfer(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_key: &SigningKey,
@@ -176,7 +239,7 @@ fn run_locus_transfer(
         artifact,
         controller,
         controller,
-        controller_key,
+        |payload| signed_action_for(service_key, "transfer", controller_key, payload),
         "LOCUS_DIRECT_TRANSFER",
     )?;
     run_locus_transfer_case(
@@ -184,11 +247,56 @@ fn run_locus_transfer(
         artifact,
         subject,
         controller,
-        controller_key,
+        |payload| signed_action_for(service_key, "transfer", controller_key, payload),
         "MATRIX_TRANSFER",
     )?;
-    run_locus_create_pool(engine, artifact, subject, controller, controller_key)?;
-    run_locus_swap(engine, artifact, subject, controller, controller_key)
+    run_locus_pqc_transfers(engine, artifact, service_key, subject)?;
+    run_locus_create_pool(engine, artifact, service_key, subject, controller, controller_key)?;
+    run_locus_swap(engine, artifact, service_key, subject, controller, controller_key)
+}
+
+fn run_locus_pqc_transfers(
+    engine: &Engine,
+    artifact: &[u8],
+    service_key: [u8; 32],
+    subject: &Ownership,
+) -> Result<()> {
+    let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[9; 32]);
+    let controller = Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec())?;
+    for (owner, marker) in [
+        (&controller, "LOCUS_PQC_DIRECT_TRANSFER"),
+        (subject, "LOCUS_PQC_DELEGATED_TRANSFER"),
+    ] {
+        run_locus_transfer_case(
+            engine,
+            artifact,
+            owner,
+            &controller,
+            |payload| {
+                let mut action = SignedActionV2::unsigned(
+                    NETWORK_DOMAIN,
+                    ServiceKeyV1::new(service_key),
+                    action_selector("transfer"),
+                    controller.clone(),
+                    None,
+                    0,
+                    100,
+                    payload,
+                )?;
+                action.authorization_proof = secret_key
+                    .try_sign_with_seed(
+                        &[8; 32],
+                        &action.signing_message()?,
+                        b"JAMSCRIPT_OWNERSHIP_ACTION_V1",
+                    )
+                    .map_err(anyhow::Error::msg)?
+                    .to_vec();
+                Ok(action.encode()?)
+            },
+            marker,
+        )?;
+    }
+    Ok(())
 }
 
 fn run_locus_transfer_case(
@@ -196,7 +304,7 @@ fn run_locus_transfer_case(
     artifact: &[u8],
     subject: &Ownership,
     controller: &Ownership,
-    controller_key: &SigningKey,
+    sign_payload: impl FnOnce(Vec<u8>) -> Result<Vec<u8>>,
     marker: &str,
 ) -> Result<()> {
     const ASSET_ID: [u8; 32] = [0x73; 32];
@@ -243,7 +351,7 @@ fn run_locus_transfer_case(
             ("amount".into(), Value::Unsigned(TRANSFER_AMOUNT)),
         ]),
     )?;
-    let signed = signed_action_for(LOCUS_SERVICE_KEY, "transfer", controller_key, payload)?;
+    let signed = sign_payload(payload)?;
 
     let grant_key = controller_grant_key_for(LOCUS_GRANT_SCHEMA, subject, controller)?;
     let asset_key = application_key_v1(b"locus.asset.v2", &ASSET_ID)
@@ -352,6 +460,7 @@ fn locus_balance_key(asset_id: &[u8; 32], owner_key: &[u8; 32]) -> Result<Vec<u8
 fn run_locus_create_pool(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_signing_key: &SigningKey,
@@ -396,7 +505,7 @@ fn run_locus_create_pool(
         ]),
     )?;
     let action = signed_action_for(
-        LOCUS_SERVICE_KEY,
+        service_key,
         "createPool",
         controller_signing_key,
         payload,
@@ -449,6 +558,7 @@ fn run_locus_create_pool(
 fn run_locus_swap(
     engine: &Engine,
     artifact: &[u8],
+    service_key: [u8; 32],
     subject: &Ownership,
     controller: &Ownership,
     controller_signing_key: &SigningKey,
@@ -493,7 +603,7 @@ fn run_locus_swap(
         ]),
     )?;
     let action = signed_action_for(
-        LOCUS_SERVICE_KEY,
+        service_key,
         "swapExactIn",
         controller_signing_key,
         payload,
@@ -728,7 +838,14 @@ fn refine_action(
         ownership_kind,
     )?;
     RuntimeRefineOutputV1::decode(&output)
-        .map_err(|error| anyhow::anyhow!("decoding PVM action receipt: {error:?}"))
+        .map_err(|error| {
+            let prefix = &output[..output.len().min(32)];
+            anyhow::anyhow!(
+                "decoding PVM action receipt: {error:?}; length={} prefix={}",
+                output.len(),
+                hex(prefix)
+            )
+        })
 }
 
 fn state_witness(state: &FullState, keys: &[Vec<u8>]) -> Result<ManagedStateWitnessV1> {
@@ -753,7 +870,9 @@ fn invoke(
     selector: &[u8; 8],
     ownership_kind: &str,
 ) -> Result<Vec<u8>> {
-    let module = Module::new(engine, &ModuleConfig::new(), artifact.to_vec().into())?;
+    let mut config = ModuleConfig::new();
+    config.set_gas_metering(Some(GasMeteringKind::Sync));
+    let module = Module::new(engine, &config, artifact.to_vec().into())?;
     let mut linker: Linker<(), MemoryAccessError> = Linker::new();
     let input_for_fetch = input.to_vec();
     linker.define_untyped("minijam_fetch", move |caller| {
@@ -829,6 +948,13 @@ fn invoke(
             pvm_source_location(artifact, instance.program_counter()),
             instance.gas()
         );
+    }
+    let gas_used = PVM_GAS - instance.gas();
+    if ownership_kind == "ML_DSA_65" || ownership_kind == "ED25519" {
+        println!("PVM_GAS_USED ownership={ownership_kind} export={export} gas={gas_used}");
+    }
+    if ownership_kind == "ML_DSA_65" && gas_used > PQC_GAS_TARGET {
+        bail!("PQC {export} used {gas_used} gas, above the {PQC_GAS_TARGET} preview target");
     }
     let pointer = instance.reg(Reg::A0) as u32;
     let length = instance.reg(Reg::A1) as u32;
@@ -906,13 +1032,22 @@ fn require_applied(output: &RuntimeRefineOutputV1, label: &str) -> Result<()> {
 }
 
 fn require_abort(output: &RuntimeRefineOutputV1, expected: u32, label: &str) -> Result<()> {
+    require_error_receipt(output, ActionStatusV1::Failed, expected, label)
+}
+
+fn require_error_receipt(
+    output: &RuntimeRefineOutputV1,
+    expected_status: ActionStatusV1,
+    expected_code: u32,
+    label: &str,
+) -> Result<()> {
     let receipt = output
         .receipts
         .first()
         .context("PVM output has no receipt")?;
-    if receipt.status != ActionStatusV1::Failed || receipt.error_code != Some(expected) {
+    if receipt.status != expected_status || receipt.error_code != Some(expected_code) {
         bail!(
-            "{label}: expected structured abort {expected}, got {:?}/{:?}",
+            "{label}: expected {expected_status:?}/{expected_code}, got {:?}/{:?}",
             receipt.status,
             receipt.error_code
         );
@@ -935,6 +1070,7 @@ fn signed_controller_kind(action: &[u8]) -> Result<&'static str> {
         OwnershipKind::Secp256k1Key => "SECP256K1",
         OwnershipKind::Secp256k1Keccak20 => "EVM",
         OwnershipKind::MulticryptoAccount32 => "MULTICRYPTO",
+        OwnershipKind::MlDsa65 => "ML_DSA_65",
     })
 }
 
@@ -946,4 +1082,16 @@ fn make_engine() -> Result<Engine> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn parse_service_key(value: &str) -> Result<[u8; 32]> {
+    let value = value.strip_prefix("0x").context("missing service key prefix")?;
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("Locus service key must contain 32 hex-encoded bytes");
+    }
+    let mut bytes = [0; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)?;
+    }
+    Ok(bytes)
 }

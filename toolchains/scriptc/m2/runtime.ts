@@ -126,8 +126,8 @@ function blake2b256(input: Uint8Array): Uint8Array {
 }
 
 export function encodeOwnership(value: JamOwnership): Uint8Array {
-  const lengths = [32, 32, 33, 20, 32];
-  if (value.version !== 1 || value.kind < 0 || value.kind > 4 || value.public.length !== lengths[value.kind] || (value.kind === 2 && value.public[0] !== 2 && value.public[0] !== 3)) throw new Error("invalid Ownership");
+  const lengths = [32, 32, 33, 20, 32, 1952];
+  if (value.version !== 1 || value.kind < 0 || value.kind >= lengths.length || value.public.length !== lengths[value.kind] || (value.kind === 2 && value.public[0] !== 2 && value.public[0] !== 3)) throw new Error("invalid Ownership");
   const output = new Uint8Array(4 + value.public.length); output[0] = 1; output[1] = value.kind; output[2] = value.public.length & 255; output[3] = value.public.length >>> 8; output.set(value.public, 4); return output;
 }
 

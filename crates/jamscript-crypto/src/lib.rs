@@ -5,6 +5,10 @@ extern crate alloc;
 use alloc::vec::Vec;
 use blake2b_simd::Params;
 use ed25519_dalek::{Signature as Ed25519Signature, VerifyingKey as Ed25519VerifyingKey};
+use fips204::{
+    ml_dsa_65,
+    traits::{SerDes, Verifier},
+};
 use k256::ecdsa::{RecoveryId, Signature as EcdsaSignature, VerifyingKey as EcdsaVerifyingKey};
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use ownership_core::{Ownership, OwnershipKind};
@@ -17,6 +21,7 @@ use thiserror::Error;
 /// JamScript's protocol domain remains part of the digest constructed by
 /// `SignedActionV1`; it must not be used as the sr25519 transcript context.
 pub const SR25519_CONTEXT: &[u8] = b"substrate";
+pub const ML_DSA_65_CONTEXT: &[u8] = b"JAMSCRIPT_OWNERSHIP_ACTION_V1";
 pub type Address = [u8; 32];
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -39,6 +44,12 @@ pub enum CryptoError {
     EcdsaRecoveryFailed,
     #[error("ownership kind has no supported authorization adapter")]
     UnsupportedOwnershipKind,
+    #[error("invalid ML-DSA-65 public key")]
+    InvalidMlDsa65PublicKey,
+    #[error("invalid ML-DSA-65 signature length")]
+    InvalidMlDsa65SignatureLength,
+    #[error("ML-DSA-65 verification failed")]
+    MlDsa65VerificationFailed,
     #[error("invalid Polkadot authorization proof")]
     InvalidPolkadotAuthorization,
     #[error("Polkadot AccountId32 does not match the recovered public key")]
@@ -251,6 +262,26 @@ fn polkadot_sign_raw_message(message: &[u8]) -> Vec<u8> {
     wrapped
 }
 
+fn verify_ml_dsa_65(
+    public_key: &[u8],
+    signature: &[u8],
+    message: &[u8],
+) -> Result<(), CryptoError> {
+    let signature: &[u8; ml_dsa_65::SIG_LEN] = signature
+        .try_into()
+        .map_err(|_| CryptoError::InvalidMlDsa65SignatureLength)?;
+    let public_key: [u8; ml_dsa_65::PK_LEN] = public_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidMlDsa65PublicKey)?;
+    let public_key = ml_dsa_65::PublicKey::try_from_bytes(public_key)
+        .map_err(|_| CryptoError::InvalidMlDsa65PublicKey)?;
+    if public_key.verify(message, signature, ML_DSA_65_CONTEXT) {
+        Ok(())
+    } else {
+        Err(CryptoError::MlDsa65VerificationFailed)
+    }
+}
+
 pub fn verify_ownership(
     ownership: &Ownership,
     signature: &[u8],
@@ -288,6 +319,7 @@ pub fn verify_ownership(
                 Err(CryptoError::EcdsaRecoveryFailed)
             }
         }
+        OwnershipKind::MlDsa65 => verify_ml_dsa_65(&ownership.public, signature, message),
         OwnershipKind::MulticryptoAccount32 => {
             verify_polkadot_ownership(ownership, signature, message)
         }
@@ -299,6 +331,35 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use schnorrkel::{ExpansionMode, MiniSecretKey};
+
+    #[test]
+    fn verifies_ml_dsa_65_ownership_with_the_action_context() {
+        use fips204::traits::{KeyGen, Signer as MlDsaSigner};
+
+        let (public_key, secret_key) = ml_dsa_65::KG::keygen_from_seed(&[7; 32]);
+        let ownership =
+            Ownership::new(OwnershipKind::MlDsa65, public_key.into_bytes().to_vec()).unwrap();
+        let message = b"JAMSCRIPT_ACTION_V2:test";
+        let signature = secret_key
+            .try_sign_with_seed(&[8; 32], message, ML_DSA_65_CONTEXT)
+            .unwrap();
+        assert_eq!(verify_ownership(&ownership, &signature, message), Ok(()));
+        assert_eq!(
+            verify_ownership(&ownership, &signature[..signature.len() - 1], message),
+            Err(CryptoError::InvalidMlDsa65SignatureLength)
+        );
+        assert_eq!(
+            verify_ownership(&ownership, &signature, b"different action"),
+            Err(CryptoError::MlDsa65VerificationFailed)
+        );
+        let wrong_context = secret_key
+            .try_sign_with_seed(&[8; 32], message, b"")
+            .unwrap();
+        assert_eq!(
+            verify_ownership(&ownership, &wrong_context, message),
+            Err(CryptoError::MlDsa65VerificationFailed)
+        );
+    }
 
     #[test]
     fn verifies_and_derives_account_id32() {
