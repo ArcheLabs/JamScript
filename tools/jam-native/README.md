@@ -1,4 +1,4 @@
-# Experimental native JAM scalar services
+# Experimental native JAM services
 
 The JamScript 0.3 parser returns metadata and a single syntax tree to the native
 compiler. It lowers public actions to Rust for jam-pvm-common 0.2.0. Try the
@@ -41,7 +41,7 @@ format. Serialize fields in ABI order without padding.
 - Services using boolean inputs or storage use v2. The action's `types` array
   corresponds to `fields`. A bool input occupies one byte, exactly 0 or 1.
   Refine rejects noncanonical values even when the action ignores that field.
-- Storage keys are schema bytes. Both versions store eight-byte little-endian
+- For scalar v1 and v2, storage keys are schema bytes. Both versions store eight-byte little-endian
   words. In v2, `storageTypes` distinguishes u64 from bool (0 or 1). A missing
   key differs from false. The source controls its fallback.
 
@@ -117,3 +117,32 @@ example and only records the most recent decision.
 Set JAMIXIR_CACHE to an absolute directory containing node.tgz and polka.tgz
 to reuse both verified release downloads. Both checksums remain mandatory.
 The ordinary jams CLI, MiniJAM deployments and Locus remain unchanged.
+
+## Address maps and finalized queries
+
+The [accounts example](../../examples/jam-native-accounts/service.ts) declares
+a flat record and an address-keyed stateMap. Read with
+`const old = accounts.get(input.owner) ?? { balance: 0n, changes: 0n }`,
+write with `accounts.set(input.owner, { balance: old.balance + 1n, changes: old.changes + 1n })`,
+and expose a read with `export const getAccount = query(accounts)`.
+The example allows anyone to issue or debit any address. Only use isolated test data.
+
+The map ABI uses `jamscript-native-map-v1`. Keys concatenate 0x01, the schema
+byte length (little-endian u16), the schema bytes and a 32-byte address.
+Record fields follow declaration order, with 8 bytes for u64 (little endian),
+1 for bool and 32 for address. Later reads see staged writes to the same key.
+
+Run before stopping the tiny network, using the service ID printed by smoke.
+
+```sh
+scripts/build-jam-native.sh examples/jam-native-accounts/service.ts
+nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example accounts
+read -r service_id
+nsenter -t "$pid" -n python3 tools/jam-native/query.py "$service_id" getAccount \
+  "$(printf '01%.0s' {1..32})" "$(printf '02%.0s' {1..32})"
+```
+
+The client checks the ABI code hash against the service and reads all keys
+at one finalized block. Missing records return null. Expect balances 75 and
+25 with change counts 3 and 2. Preserve the matching ABI with the blob and
+pass it via --abi if another build has replaced dist.

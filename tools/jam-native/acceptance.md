@@ -114,3 +114,39 @@ reserve {'enabled': True, 'amount': 4} accumulated 10224640 (10, 0)
 b'used/v1' 10
 b'denied/v1' 0
 ```
+
+## 2026-12-12 上海时间 · 地址与账户记录
+
+使用 Jamixir 0.8.1 六节点隔离 tiny 网络和 Bootstrap 0.2.0。
+按 README 的 accounts 流程执行。临时服务 3341850115 在 slot 10224827
+确认创建，10224831 确认代码。重建产物与最终区块读回的代码原像一致，
+共 12611 字节，BLAKE2b-256 为
+`175bc4bcc39c30539b8a56ef77619d7a038dbd83cf19edc951177afe94dc4760`。
+
+| 操作 | 累积 slot | A / B 余额 | A / B 变更次数 |
+| --- | --- | --- | --- |
+| A 发行 100 | 10224837 | 100 / 未创建 | 1 / 未创建 |
+| A 向 B 转 30 | 10224892 | 70 / 30 | 2 / 1 |
+| B 向 A 转 31，余额不足 | 10224898 | 70 / 30 | 2 / 1 |
+| A 向自己转 10 | 10224904 | 70 / 30 | 2 / 1 |
+| B 向 A 转 5 | 10224909 | 75 / 25 | 3 / 2 |
+
+首个转账工作包 9cc5c5ca96c2b775748322ef73700fd141fda11eba4356c0b3953adea79be380
+超时。best 10224886 和 finalized 10224884 都报告 anchor is not in recent history，
+最后累积仍为 10224837。核对余额后仅重提转账，未重复发行。测试期间将容器
+CPU 配额从 1.15 调至 1.7。单写入者测试按工作包 Ready、累积推进及最终状态核对。
+两次无变更操作没有独立的应用层拒绝回执。
+
+按表格顺序记录工作包哈希和最终区块头哈希（Base64）。
+
+```text
+a9420e1875016874f17d7644147ef6e95fa06e0a62b19d2f8ec442c892b04911 MnmjQM2sYb8v0LGuZZHBhBiqFAm/io7tXC2kGUgzXEo=
+6d0807878fbaa8bcccd14c4280a682b83df46d7c9f69e3c0f846623473785c9c 9qKWAvmvzdQs0TleLMUKEzMCt4qXjx+FCgBoFGHaCO4=
+9ac1efcdd2031e8b7daa09c2cc0a77d3939ba1e6a8891e5f8587883f70b94630 g6f+r2rktqJwVgnuwKpVz0SjutbmV7qH3RXZzq9WjPI=
+d511ef2ec7910aafd9ed32c945cbff16e0415d40478b2a27c3f0a7df59d9c3f6 8mXyfs+5xNK0TPgLwZ6nmZT+RBEi/ehex2uMS7GAkbg=
+5d1858b09f66ccfd5d006120cef94260ff5696778ee68b7621d789d6a1cdaa9a /8yhP/4dwdOW91QK2yCOTOQcjpzGJfz0vAcT+K0KFSY=
+```
+
+独立 query.py 在 10224909 再次读到 75 / 25 和 3 / 2。
+四个示例均重新构建并加载成功，解析器 11 项、原生目标 13 项、Python 客户端
+5 项通过。该网络已关闭。示例使用公开操作，尚无签名和防重放保护。

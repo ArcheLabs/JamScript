@@ -7,7 +7,8 @@ from pathlib import Path
 import secrets
 from struct import pack, unpack
 import time
-import urllib.request
+
+from native_client import encode_action, query_at, rpc
 
 AUTH = bytes.fromhex("f8d86b97d65319a078e5840f1614c296a5254217794dcc910e72ca174e3c2e86")
 BOOTSTRAP = bytes.fromhex("9212e9bc50dcc3e076731c764e76b8a230813cb111b9683bf400ee0211956933")
@@ -22,18 +23,7 @@ def digest(data):
     return hashlib.blake2b(data, digest_size=32).digest()
 
 
-def rpc(method, *args):
-    body = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=args)).encode()
-    req = urllib.request.Request("http://127.0.0.1:19800/rpc", body,
-                                 {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        obj = json.load(response)
-    if "error" in obj:
-        raise RuntimeError(method, obj["error"])
-    return obj["result"]
-
-
-def submit(sid, payload, expected=None):
+def submit(sid, payload, expected=None, *, with_anchor=False):
     best = rpc("bestBlock")
     final = rpc("finalizedBlock")
     b, f = best["header_hash"], final["header_hash"]
@@ -51,7 +41,7 @@ def submit(sid, payload, expected=None):
     wp = bytes(4) + AUTH + context + bytes([0, 0, 1]) + item + length + payload + bytes(2)
     print("submit", sid, best, digest(wp).hex(), flush=True)
     rpc("submitWorkPackage", 0, encode(wp), [])
-    return digest(wp)
+    return (digest(wp), b) if with_anchor else digest(wp)
 
 
 def wait(check):
@@ -70,6 +60,11 @@ def load_example(example):
     dist = Path(__file__).parent / "dist"
     code = (dist / "jam-native-service.jam").read_bytes()
     abi = json.loads((dist / "native.abi.json").read_text())
+    if example == "accounts":
+        if (abi["format"] != "jamscript-native-map-v1" or abi["queries"] != {"getAccount": "accounts"}
+                or abi["codeHash"] != "0x" + digest(code).hex()):
+            raise ValueError("expected matching accounts example")
+        return code, lambda name, **args: encode_action(abi, name, **args)
     mixed = example == "limit"
     version, encoding = (2, "packed-le") if mixed else (1, "u64-le")
     if (abi["format"] != f"jamscript-native-scalar-v{version}" or abi["encoding"] != encoding
@@ -114,7 +109,7 @@ def load_example(example):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--example", choices=("inventory", "counter", "limit"), default="counter")
+    parser.add_argument("--example", choices=("inventory", "counter", "limit", "accounts"), default="counter")
     args = parser.parse_args()
     code, payload = load_example(args.example)
     h = digest(code)
@@ -148,7 +143,7 @@ def main():
         print("counter", total, flush=True)
 
 
-def check_steps(example, sid, code_hash, matches_code, payload):
+def check_steps(example, sid, code_hash, matches_code, payload, *, start=0):
     def totals(block):
         def read(key):
             raw = rpc("serviceValue", block, sid, encode(key))
@@ -177,14 +172,43 @@ def check_steps(example, sid, code_hash, matches_code, payload):
             ("reserve", {"enabled": True, "amount": 5}, (6, 1)),
             ("reserve", {"enabled": True, "amount": 4}, (10, 0)),
         ]
-    for name, values, expected in steps:
+    if example == "accounts":
+        abi = json.loads((Path(__file__).parent / "dist/native.abi.json").read_text())
+        a, b = bytes([1])*32, bytes([2])*32
+        def snapshot(block):
+            return query_at(rpc, abi, sid, block, "getAccount", [a, b])
+        def account(balance, changes):
+            return {"balance": balance, "changes": changes}
+        after = [account(70, 2), account(30, 1)]
+        steps = [
+            ("issue", {"owner": a, "amount": 100}, [account(100, 1), None]),
+            ("transfer", {"from": a, "to": b, "amount": 30}, after),
+            ("transfer", {"from": b, "to": a, "amount": 31}, after),
+            ("transfer", {"from": a, "to": a, "amount": 10}, after),
+            ("transfer", {"from": b, "to": a, "amount": 5}, [account(75, 3), account(25, 2)]),
+        ]
+        initial = steps[start - 1][2] if start else [None, None]
+        if snapshot(rpc("finalizedBlock")["header_hash"]) != initial:
+            raise ValueError("unexpected account state before test")
+    else:
+        snapshot = totals
+    for name, values, expected in steps[start:]:
         previous = last_accumulation(rpc("finalizedBlock")["header_hash"])
-        submit(sid, payload(name, **values), code_hash)
-        block = wait(lambda b: matches_code(b) and last_accumulation(b) > previous and b)
-        actual = totals(block)
-        print(name, values, "accumulated", last_accumulation(block), actual, flush=True)
+        wp, anchor = submit(sid, payload(name, **values), code_hash, with_anchor=True)
+        def outcome(b):
+            if not matches_code(b):
+                raise ValueError("service code changed")
+            status = rpc("workPackageStatus", b, encode(wp), anchor)
+            if "Ready" in status and last_accumulation(b) > previous:
+                return b
+            if "Failed" in status and last_accumulation(b) == previous and rpc("workPackageStatus", rpc("bestBlock")["header_hash"], encode(wp), anchor) == status:
+                raise RuntimeError("work package failed, inspect before retry", wp.hex(), status)
+            return None
+        block = wait(outcome)
+        actual = snapshot(block)
+        print(name, {k: v.hex() if isinstance(v, bytes) else v for k, v in values.items()}, "accumulated", last_accumulation(block), actual, flush=True)
         if actual != expected:
-            raise ValueError("unexpected scalar values", expected, actual)
+            raise ValueError("unexpected state", expected, actual)
 
 
 if __name__ == "__main__":

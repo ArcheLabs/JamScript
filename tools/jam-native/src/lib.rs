@@ -29,14 +29,11 @@ impl Service for NativeService {
             };
             let Ok(output) = w.result else { continue };
             // Invalid arithmetic rejects this item without dropping other work.
-            let _ = apply(
+            let _ = apply_bytes(
                 &output.0,
-                |key| {
-                    get_storage(key)
-                        .map(|v| u64::from_le_bytes(v.try_into().expect("invalid storage")))
-                },
-                |key, n| {
-                    set_storage(key, &n.to_le_bytes()).expect("storage write failed");
+                |key| get_storage(key),
+                |key, value| {
+                    set_storage(key, value).expect("storage write failed");
                 },
             );
         }

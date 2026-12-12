@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 jamscript-ir = { path = "../jamscript-ir" }
+service-runtime-core = { path = "../service-runtime-core" }
 jamscript-parser = { path = "../jamscript-parser" }
 swc_ecma_ast.workspace = true
 serde_json.workspace = true

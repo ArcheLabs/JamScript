@@ -11,7 +11,10 @@ fn run(source: &str, checks: &str) {
     let bin = dir.path().join("run");
     fs::write(
         &path,
-        format!("{}\nfn main(){{{checks}}}", compile(source).unwrap().rust),
+        format!(
+            "#![allow(dead_code)]\n{}\nfn main(){{{checks}}}",
+            compile(source).unwrap().rust
+        ),
     )
     .unwrap();
     assert!(Command::new("rustc")
@@ -239,4 +242,114 @@ fn mixed_action_offsets_and_boolean_storage() {
     assert!(decode(&p).is_none());
     "#,
     );
+}
+
+const ACCOUNTS: &str = include_str!("../../../examples/jam-native-accounts/service.ts");
+
+#[test]
+fn account_layout_and_atomic_transfer() {
+    let abi = compile(ACCOUNTS).unwrap().abi;
+    assert_eq!(abi["queries"]["getAccount"], "accounts");
+    assert_eq!(
+        abi["storageTypes"]["accounts"]["prefix"],
+        serde_json::json!(service_runtime_core::application_key_v1(b"accounts/v1", &[]).unwrap())
+    );
+    run(
+        ACCOUNTS,
+        r#"
+    let a=[1u8;32];
+    let b=[2u8;32];
+    let transfer=|to:&[u8],n:u64|[&[248,94,61,230,178,87,60,158][..],&a[..],to,&n.to_le_bytes()].concat();
+    let key=|id:&[u8]|[b"\x01\x0b\x00accounts/v1".as_slice(),id].concat();
+    let record=|n:u64,c:u64|[n.to_le_bytes(),c.to_le_bytes()].concat();
+    let load=|k:&[u8]|if k==key(&a){Some(record(100,1))}else{None};
+    let mut writes=std::collections::BTreeMap::new();
+    apply_bytes(&transfer(&b,30),load,|k,v|{writes.insert(k.to_vec(),v.to_vec());}).unwrap();
+    assert_eq!(writes[&key(&a)],record(70,2));
+    assert_eq!(writes[&key(&b)],record(30,1));
+    assert_eq!(writes.len(),2);
+    for p in [transfer(&a,10),transfer(&b,101),transfer(&b,0)]{
+        apply_bytes(&p,load,|_,_|panic!()).unwrap();
+    }
+    assert!(decode(&transfer(&b[..31],1)).is_none());
+    assert!(apply_bytes(&transfer(&b,1),|_|Some(vec![0;15]),|_,_|panic!()).is_none());
+    // Credit overflows after the debit was staged. Nothing reaches storage.
+    assert!(apply_bytes(&transfer(&b,1),|_|Some(record(u64::MAX,0)),|_,_|panic!()).is_none());
+    "#,
+    );
+}
+
+#[test]
+fn repeated_map_keys_read_staged_values_and_preserve_namespaces() {
+    run(
+        r#"
+    import { action, publicAction, stateMap, u64, address, query } from "jam";
+    const first=stateMap({schema:"a",key:address,value:u64});
+    const second=stateMap({schema:"ab",key:address,value:u64});
+    export const write=action({auth:publicAction(),input:{x:address,y:address},execute(ctx,input){
+        first.set(input.x,10n);
+        const n=first.get(input.y) ?? 0n;
+        second.set(input.x,n);
+        first.set(input.y,n+1n);
+    }});
+    export const read=query(first);
+    "#,
+        r#"
+    let mut results=vec![];
+    apply_bytes(&[9;64],|_|panic!(),|k,v|results.push((k.to_vec(),v.to_vec()))).unwrap();
+    assert_eq!(results.len(),2);
+    assert_eq!(&results[0].0[..4],b"\x01\x01\x00a");
+    assert_eq!(&results[1].0[..5],b"\x01\x02\x00ab");
+    assert_eq!(results[0].1,11u64.to_le_bytes());
+    assert_eq!(results[1].1,10u64.to_le_bytes());
+    "#,
+    )
+}
+
+#[test]
+fn invalid_map_programs_fail_compilation() {
+    for (from, to) in [
+        ("key: address", "key: u64"),
+        ("accounts.get(input.owner)", "accounts.get(input.amount)"),
+        ("accounts.set(input.from,", "accounts.set(input.amount,"),
+        ("sender.balance", "sender.missing"),
+        ("changes: old.changes + 1n", "changes: false"),
+        ("balance: 0n, changes: 0n", "balance: 0n"),
+        ("query(accounts)", "query(missing)"),
+        ("input.from !== input.to", "input.from !== input.amount"),
+        ("balance: u64, changes: u64", "balance: u64, balance: u64"),
+    ] {
+        assert!(compile(&ACCOUNTS.replace(from, to)).is_err(), "{to}");
+    }
+}
+
+#[test]
+fn mixed_storage_and_fixed_record_fields() {
+    run(
+        r#"
+    import { action, publicAction, state, stateMap, record, address, bool, u64, query } from "jam";
+    const Profile=record({owner:address, active:bool});
+    const entries=stateMap({schema:"profiles",key:address,value:Profile});
+    const total=state({schema:"total",value:u64});
+    export const register=action({auth:publicAction(),input:{who:address},execute(ctx,input){
+        const p=entries.get(input.who) ?? {active:false,owner:input.who};
+        if (!p.active) {
+            entries.set(input.who,{active:true, owner:p.owner});
+            total.set((total.get() ?? 0n)+1n);
+        }
+    }});
+    export const count=query(total);
+    "#,
+        r#"
+    let mut writes=std::collections::BTreeMap::new();
+    apply_bytes(&[7;32],|_|None,|k,v|{writes.insert(k.to_vec(),v.to_vec());}).unwrap();
+    assert_eq!(writes[b"total".as_slice()],1u64.to_le_bytes());
+    let key=[b"\x01\x08\x00profiles".as_slice(),&[7;32]].concat();
+    assert_eq!(writes[&key],[&[7;32][..],&[1][..]].concat());
+    apply_bytes(&[7;32],|k|writes.get(k).cloned(),|_,_|panic!()).unwrap();
+    let load=|k:&[u8]|if k==b"total"{Some(u64::MAX.to_le_bytes().to_vec())}else{None};
+    assert!(apply_bytes(&[7;32],load,|_,_|panic!()).is_none());
+    assert!(apply_bytes(&[7;32],|_|Some(vec![2;33]),|_,_|panic!()).is_none());
+    "#,
+    )
 }
