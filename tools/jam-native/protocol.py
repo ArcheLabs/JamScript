@@ -6,7 +6,7 @@ import sys
 import time
 from struct import pack
 
-from native_client import rpc
+from native_client import _check_code, nonce_at, rpc
 
 
 def log(*args, **kwargs):
@@ -91,3 +91,30 @@ def last_accumulation(sid, block):
     if len(account) != 105 or account[0] != 0:
         raise ValueError("unknown account layout")
     return int.from_bytes(account[-8:-4], "little")
+
+
+def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, submitted=None):
+    wp, anchor = submit(sid, packet, digest(code), with_anchor=True)
+
+    if submitted:
+        submitted(wp.hex(), anchor)
+
+    def outcome(header):
+        status = rpc("workPackageStatus", header, encode(wp), anchor)
+        if "Ready" not in status:
+            if "Failed" in status and rpc("workPackageStatus", rpc("bestBlock")["header_hash"], encode(wp), anchor) == status:
+                raise ValueError("package failed or expired, check state before retry")
+            return None
+        _check_code(rpc, abi, sid, header)
+        slot = last_accumulation(sid, header)
+        if slot <= previous or slot < status["Ready"]["ready_in"]["slot"]:
+            return None
+        result = dict(service=sid, action=name, codeHash=abi["codeHash"], workPackage=wp.hex(),
+                      finalizedHeader=header, accumulatedSlot=slot, payloadBytes=len(packet))
+        if owner:
+            next_nonce = nonce_at(rpc, abi, sid, header, address)
+            if next_nonce != nonce + 1:
+                raise ValueError("nonce did not advance exactly once, inspect finalized state")
+            result.update(signer=owner, nonce=str(nonce), nextNonce=str(next_nonce))
+        return result
+    return wait(outcome)

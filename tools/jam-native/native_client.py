@@ -160,3 +160,20 @@ def sign_dual(abi, sid, tag, public, sign, nonce, name, **args):
     if not isinstance(sig, bytes) or len(sig) != (64 if tag == 0 else 3309):
         raise ValueError("invalid signature length")
     return header + public + sig + body
+
+
+def inspect_packet(abi, packet, auth, name, values):
+    if auth == "dual-v1":
+        tag = packet[0] if packet else None
+        public_len, signature_len = {0: (32, 64), 5: (1952, 3309)}[tag]
+        address = dual_address(tag, packet[1:1 + public_len])
+        body = packet[1 + public_len + signature_len:]
+    elif auth == "ed25519-v1":
+        body = packet[64:]
+        start = 8 + (8 if len(abi["actions"]) > 1 else 0)
+        address = body[start:start + 32]
+    else:
+        raise ValueError("expected a signed profile")
+    if "from" in values or len(body) < 8 or body[8:] != _encode(abi, name, auth, {"from": address, **values}):
+        raise ValueError("packet does not match requested action")
+    return address, int.from_bytes(body[:8], "little")

@@ -58,3 +58,100 @@ export function nativeWallet(seed: Uint8Array, kind: "ed25519" | "ml-dsa-65", pr
     },
   };
 }
+
+export interface NativeStatus {
+  id: string;
+  state: "queued" | "submitted" | "finalized" | "rejected" | "unknown";
+  service?: number;
+  codeHash?: string;
+  anchor?: string;
+  workPackage?: string;
+  finalizedHeader?: string;
+  accumulatedSlot?: number;
+  nextNonce?: string;
+  reason?: string;
+}
+
+export interface NativeSnapshot {
+  service: number;
+  codeHash: string;
+  finalized: { header_hash: string; slot: number };
+  rows: { address: string; value: unknown; nonce: string }[];
+}
+
+/** Pin the service and code using a trusted local deployment receipt. */
+export function nativeGateway(base: string, service: number, codeHash: string) {
+  const root = new URL("/v1/", base);
+  const check = (sid: number, hash: string) => {
+    if (sid !== service || hash !== codeHash) throw Error("native service mismatch");
+  };
+  function path(id: string) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error("invalid transaction ID");
+    return "transactions/" + id;
+  }
+  async function request<T>(route: string, data?: unknown): Promise<T> {
+    const response = await fetch(new URL(route, root), {
+      credentials: "omit",
+      redirect: "error",
+      ...(data === undefined ? {} : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v),
+      }),
+    });
+    if (!response.ok) throw Error(`native gateway HTTP ${response.status}`);
+    return response.json();
+  }
+  async function descriptor() {
+    const result = await request<{service: number; abi: NativeAbi & { codeHash: string }}>("service");
+    check(result.service, result.abi.codeHash);
+    return result;
+  }
+  function validate(id: string, event: NativeStatus) {
+    if (event.id !== id || !["queued","submitted","finalized","rejected","unknown"].includes(event.state))
+      throw Error("unexpected status");
+    if (event.state === "finalized") {
+      if (event.service !== service || event.codeHash !== codeHash || !event.finalizedHeader)
+        throw Error("unexpected finalized receipt");
+    }
+    return event;
+  }
+  return {
+    service: descriptor,
+    async query(query: string, addresses: string[]) {
+      const result = await request<NativeSnapshot>("query", { query, addresses });
+      check(result.service, result.codeHash);
+      return result;
+    },
+    async submit(action: string, args: Record<string, Value>, packet: Uint8Array) {
+      await descriptor();
+      const id = u8aToHex(blake2AsU8a(packet, 256)).slice(2);
+      const result = await request<NativeStatus>("transactions", {action, args, packet: u8aToHex(packet).slice(2)});
+      return validate(id, result);
+    },
+    status(id: string) {
+      return request<NativeStatus>(path(id)).then(event => validate(id, event));
+    },
+    subscribe(id: string, update: (event: NativeStatus) => void, onError: (error: Error) => void) {
+      const source = new EventSource(new URL(path(id) + "/events", root));
+      const close = () => source.close();
+      source.onmessage = ({data}) => {
+        let event: NativeStatus;
+        try {
+          event = validate(id, JSON.parse(data));
+        } catch {
+          close();
+          onError(Error("invalid native transaction event"));
+          return;
+        }
+        if (event.state !== "queued" && event.state !== "submitted") close();
+        update(event);
+      };
+      source.onerror = () => {
+        close();
+        onError(Error("stream interrupted, query status by transaction ID"));
+      };
+      return close;
+    },
+  };
+}

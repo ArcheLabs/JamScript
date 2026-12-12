@@ -47,7 +47,7 @@ format. Serialize fields in ABI order without padding.
 
 ## Build on Linux x86-64
 
-Install Python cryptography >= 40 for wallet tests. From the repository root with the pinned Rust nightly and rust-src installed:
+Install Python dependencies with `python3 -m pip install -r tools/jam-native/requirements.txt` in a virtual environment. From the repository root with the pinned Rust nightly and rust-src installed:
 
 ```sh
 cargo install cargo-jam-build --version 0.2.0 --locked
@@ -290,3 +290,77 @@ service verifies the signature. Never send the seed to the relay.
 ```bash
 native_tiny call "$work/art" "$sid" issue --args '{"amount":17}' --packet issue.bin
 ```
+
+## Native Gateway for local browser development
+
+Use the signed dual-v1 artifact and deploy receipt from the checkout example.
+Run the following in that shell with the isolated network still running.
+The gateway requires aiohttp and binds to 127.0.0.1 inside the network namespace.
+Use a trusted development machine. Anyone with access to that loopback can
+send requests. The origin filter controls browser access only. Do not publish
+this endpoint or use real keys.
+
+```bash
+python3 -m pip install -r tools/jam-native/requirements.txt
+native_tiny gateway "$work/art" "$sid" --origin http://127.0.0.1:5173
+```
+
+The host must match 127.0.0.1 and the selected port (default 8787).
+The server accepts one additional exact origin via --origin. It does not
+provide raw RPC, deployment or key management endpoints. Service startup
+and finalized reads verify the code hash. Keep the ABI and deployment
+receipt locally trusted. Only the service verifies signatures on chain.
+
+| Route | Result |
+| --- | --- |
+| GET /v1/service | Service ID, ABI and finalized block |
+| POST /v1/query | One finalized snapshot for 1–16 addresses, including next nonces |
+| POST /v1/transactions | Accept an action name, args without from and hex packet without 0x |
+| GET /v1/transactions/{id} | Latest observed status |
+| GET /v1/transactions/{id}/events | Server-sent events from the beginning of the cached history |
+
+Send application/json and use decimal strings for u64 values. The SDK converts
+bigints before sending. Address inputs include 0x. The ID is BLAKE2b-256 of
+the signed packet, hex without 0x. A repeated identical packet returns its
+existing job. Re-signing can produce a different packet. Allow one active
+submission per service, with no other writers. A competing job gets HTTP 409.
+The in-memory history holds up to 256 jobs and is lost on restart.
+After a disconnect, call status or subscribe again. Reconnects replay earlier
+events. For unknown status, check the work package and finalized state
+before retrying. The server never automatically resubmits.
+
+A finalized event requires a ready work package, service accumulation and
+a single nonce advance. Always read the business state afterward. A rejected
+event indicates a local nonce check failed. An unknown event can also mean
+a signature failed in the service or a node call failed. No application
+receipt is inferred from these signals.
+
+```ts
+import { nativeGateway } from "@jamscript/client/native";
+
+const gateway = nativeGateway("http://127.0.0.1:8787", receipt.service, receipt.codeHash);
+const { rows } = await gateway.query("getAccount", [wallet.address]);
+const args = { amount: 100n };
+const packet = wallet.sign(abi, receipt.service, BigInt(rows[0].nonce), "issue", args);
+const { id } = await gateway.submit("issue", args, packet);
+const unsubscribe = gateway.subscribe(id, console.log, console.error);
+```
+
+### Chromium smoke test
+
+Use another shell with the same absolute work path and a Chromium binary.
+The test serves an empty local page on 127.0.0.1:5173, injects the browser
+SDK, creates two disposable keys, issues 100 units and transfers 30 then 5.
+It checks duplicate submission, reconnect, status and finalized balances.
+Both the test page and Chromium run inside the isolated namespace.
+
+```bash
+pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
+npm install --prefix "$work" --no-save esbuild@0.28.2 playwright-core@1.65.2
+"$work/node_modules/.bin/esbuild" packages/client/dist/native.js --bundle \
+  --platform=browser --global-name=JamNative --outfile="$work/sdk.js"
+cp tools/jam-native/browser-gateway.mjs "$work/"
+(cd "$work" && CHROMIUM=/usr/bin/chromium nsenter -t "$pid" -n node browser-gateway.mjs)
+```
+
+Stop the gateway with Ctrl+C before stopping js-jam-tiny.

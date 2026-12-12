@@ -8,8 +8,8 @@ import stat
 import subprocess
 import sys
 
-from native_client import encode_action, nonce_at, rpc, _check_code, _encode, dual_address
-from protocol import deploy, digest, encode, last_accumulation, submit, wait
+from native_client import encode_action, nonce_at, rpc, _check_code, inspect_packet
+from protocol import deploy, digest, last_accumulation, submit_call
 
 HERE = Path(__file__).resolve().parent
 
@@ -71,23 +71,6 @@ def read_key(path):
     return seed, data["kind"], data["profile"]
 
 
-def inspect_packet(abi, packet, auth, name, values):
-    if auth == "dual-v1":
-        tag = packet[0] if packet else None
-        public_len, signature_len = {0: (32, 64), 5: (1952, 3309)}[tag]
-        address = dual_address(tag, packet[1:1 + public_len])
-        body = packet[1 + public_len + signature_len:]
-    elif auth == "ed25519-v1":
-        body = packet[64:]
-        start = 8 + (8 if len(abi["actions"]) > 1 else 0)
-        address = body[start:start + 32]
-    else:
-        raise ValueError("expected a signed profile")
-    if "from" in values or len(body) < 8 or body[8:] != _encode(abi, name, auth, {"from": address, **values}):
-        raise ValueError("packet does not match requested action")
-    return address, int.from_bytes(body[:8], "little")
-
-
 def call(args, abi, code):
     sid = args.service
     action, = [a for a in abi["actions"] if a["name"] == args.action]
@@ -127,27 +110,8 @@ def call(args, abi, code):
         signed = wallet(seed, kind, profile, abi=abi, service=sid, nonce=str(nonce),
                         action=args.action, args=params)
         packet = bytes.fromhex(signed["packet"])
-    wp, anchor = submit(sid, packet, digest(code), with_anchor=True)
-
-    def outcome(header):
-        status = rpc("workPackageStatus", header, encode(wp), anchor)
-        if "Ready" not in status:
-            if "Failed" in status and rpc("workPackageStatus", rpc("bestBlock")["header_hash"], encode(wp), anchor) == status:
-                raise ValueError("package failed or expired, check state before retry")
-            return None
-        _check_code(rpc, abi, sid, header)
-        slot = last_accumulation(sid, header)
-        if slot <= previous or slot < status["Ready"]["ready_in"]["slot"]:
-            return None
-        result = dict(service=sid, action=args.action, codeHash=abi["codeHash"], workPackage=wp.hex(),
-                      finalizedHeader=header, accumulatedSlot=slot, payloadBytes=len(packet))
-        if owner:
-            next_nonce = nonce_at(rpc, abi, sid, header, address)
-            if next_nonce != nonce + 1:
-                raise ValueError("nonce did not advance exactly once, inspect finalized state")
-            result.update(signer=owner, nonce=str(nonce), nextNonce=str(next_nonce))
-        return result
-    return wait(outcome)
+    return submit_call(sid, abi, code, args.action, packet, previous,
+                       owner, address if owner else None, nonce if owner else None)
 
 
 def main():
@@ -162,6 +126,11 @@ def main():
     k.add_argument("key", type=Path)
     k.add_argument("--kind", choices=["ed25519", "ml-dsa-65"], required=True)
     k.add_argument("--profile", choices=["ed25519-v1", "dual-v1"], default="dual-v1")
+    g = sub.add_parser("gateway", help="serve one signed service on loopback")
+    g.add_argument("artifact", type=Path)
+    g.add_argument("service", type=int)
+    g.add_argument("--port", type=int, default=8787)
+    g.add_argument("--origin", help="allow one browser origin, e.g. http://127.0.0.1:5173")
     d = sub.add_parser("deploy", help="bootstrap a new tiny service")
     c = sub.add_parser("call", help="submit a JSON action and wait for finalized accumulation")
     for cmd in (d, c):
@@ -183,6 +152,9 @@ def main():
         result = keygen(args)
     else:
         abi, code = artifact(args.artifact)
+        if args.command == "gateway":
+            from gateway import serve
+            return serve(args, abi, code)
         if args.command == "deploy":
             sid, wp, header, _ = deploy(code)
             result = dict(service=sid, codeHash=abi["codeHash"], workPackage=wp.hex(), finalizedHeader=header)

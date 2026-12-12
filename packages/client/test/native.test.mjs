@@ -46,3 +46,21 @@ test("legacy wallet stays untagged", () => {
   assert.throws(() => wallet.sign(abi, 9, 2n, "issue", {amount:"42"}));
   assert.throws(() => nativeWallet(new Uint8Array(32), "ml-dsa-65", "ed25519-v1"));
 });
+
+test("gateway pins the expected service and rejects remapped transaction IDs", async t => {
+  const { nativeGateway } = await import("@jamscript/client/native");
+  const client = nativeGateway("http://127.0.0.1:8787", 8, "0x1234");
+  let reply = { service: 9, abi: { codeHash: "0x1234" } };
+  t.mock.method(globalThis, "fetch", async () => Response.json(reply));
+  await assert.rejects(client.service(), /mismatch/);
+  reply = { service: 8, codeHash: "0x5678" };
+  await assert.rejects(client.query("get", []), /mismatch/);
+  const id = "1".repeat(64);
+  reply = { id: "2".repeat(64), state: "submitted" };
+  await assert.rejects(client.status(id), /unexpected status/);
+  reply = { id, state: "finalized", service: 7, codeHash: "0x1234", finalizedHeader: "final" };
+  await assert.rejects(client.status(id), /unexpected finalized/);
+  reply.service = 8;
+  assert.deepEqual(await client.status(id), reply);
+  assert.throws(() => client.status("../service"), /invalid transaction ID/);
+});
