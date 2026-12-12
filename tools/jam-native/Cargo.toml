@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "jam-native-counter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+authors = ["JamScript contributors"]
+
+[package.metadata.jam]
+type = "service"
+
+[dependencies]
+jam-pvm-common = { version = "=0.2.0", default-features = false, features = ["service"] }
+jam-types = { version = "=0.2.0", default-features = false }
+polkavm-derive = "=0.38.0"
+
+[profile.production]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
