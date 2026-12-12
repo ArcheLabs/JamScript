@@ -130,7 +130,7 @@ def _check_code(rpc, abi, sid, block):
 
 def nonce_at(rpc, abi, sid, block, owner):
     """Return the next nonce at a caller-selected finalized header."""
-    if not abi["actions"] or any(a["auth"] != "ed25519-v1" for a in abi["actions"]):
+    if not abi["actions"] or any(a["auth"] not in ("ed25519-v1", "dual-v1") for a in abi["actions"]):
         raise ValueError("expected signed actions")
     _check_code(rpc, abi, sid, block)
     key = base64.b64encode(b"\0nonce/v1" + address(owner)).decode()
@@ -139,3 +139,24 @@ def nonce_at(rpc, abi, sid, block, owner):
     if len(value) != 8:
         raise ValueError("invalid nonce")
     return int.from_bytes(value, "little")
+
+
+def dual_address(tag, public):
+    if not isinstance(public, bytes) or (tag, len(public)) not in ((0, 32), (5, 1952)):
+        raise ValueError("invalid dual wallet key")
+    prefix = bytes([tag])
+    digest = hashlib.blake2b(b"JAMSCRIPT_NATIVE_ADDRESS_V1" + prefix + public, digest_size=32).digest()
+    return prefix + digest[1:]
+
+
+def sign_dual(abi, sid, tag, public, sign, nonce, name, **args):
+    """The ML-DSA-65 callback must use the JamScript ownership context."""
+    if args.get("from") != dual_address(tag, public):
+        raise ValueError("signer mismatch")
+    body = encode_field("u64", nonce) + _encode(abi, name, "dual-v1", args)
+    header = bytes([tag])
+    message = b"JAMSCRIPT_NATIVE_DUAL_V1" + header + address(bytes(abi["domain"])) + pack("<I", sid) + body
+    sig = sign(message)
+    if not isinstance(sig, bytes) or len(sig) != (64 if tag == 0 else 3309):
+        raise ValueError("invalid signature length")
+    return header + public + sig + body

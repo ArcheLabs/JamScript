@@ -182,3 +182,46 @@ unexpected nonce or arithmetic failure consumes no nonce. An authenticated
 action that returns normally consumes one even when its business condition
 skips all writes. There is no per-action rejection receipt. Query the same
 finalized block for both records and next nonces with query.py --nonces.
+
+## Opt-in Ed25519 and ML-DSA-65 wallet profile
+
+Use the same wallet source to build a separate dual-v1 service. Each call
+has one signer. The profile does not require two signatures. It uses new
+addresses for both algorithms and performs no balance migration. Keep the
+original ed25519-v1 profile for calls to existing wallet services.
+
+```sh
+JAM_SIGNING_DOMAIN=$(openssl rand -hex 32) JAM_WALLET_PROFILE=dual-v1 \
+  scripts/build-jam-native.sh examples/jam-native-wallet/service.ts
+cargo build --locked --manifest-path tools/jam-native/Cargo.toml --features dual --example pqc_fixture
+cargo test --locked --manifest-path tools/jam-native/Cargo.toml --features dual --test auth
+python3 -m unittest discover tools/jam-native
+pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
+nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example dual
+```
+
+The example signer is deterministic and uses a public test seed. The Python
+helper sign_dual accepts a signing callback so applications can keep keys
+outside the client. For ML-DSA-65 use the FIPS 204 context
+`JAMSCRIPT_OWNERSHIP_ACTION_V1` (without a terminating zero).
+
+| Algorithm | Tag byte | Public key bytes | Signature bytes |
+| --- | --- | --- | --- |
+| Ed25519 | 0 | 32 | 64 |
+| ML-DSA-65 | 5 | 1952 | 3309 |
+
+1. Compute BLAKE2b-256 over ASCII `JAMSCRIPT_NATIVE_ADDRESS_V1`, tag and public
+   key. Replace the first digest byte with the tag to form the 32-byte address.
+2. Form the body from nonce (u64 LE) and the action bytes including the
+   selector when present. The first field must match the derived address.
+3. Sign ASCII `JAMSCRIPT_NATIVE_DUAL_V1`, tag, 32-byte signing domain,
+   service ID (u32 LE) and body, concatenated in that order.
+4. Submit tag, public key, signature and body. No length prefixes are used
+   inside this envelope. Unknown tags are rejected.
+
+The example records the difference between two refine gas readings around
+authentication, including decoding, address derivation and signature checking.
+The storage key is a zero byte followed by ASCII `last-auth-gas/v1`.
+It holds the most recently accepted sample across the whole service. Use a
+single writer. Rejected packets leave this reading unchanged. This excludes
+the rest of refine, accumulation and work package overhead.

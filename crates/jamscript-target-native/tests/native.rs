@@ -374,3 +374,17 @@ fn wallet_requires_explicit_domain_and_unambiguous_sender() {
     assert_eq!(program.abi["actions"][0]["auth"], "ed25519-v1");
     assert_eq!(program.abi["domain"][0], 9);
 }
+
+#[test]
+fn dual_profile_is_explicit_and_signed_only() {
+    use jamscript_target_native::compile_wallet;
+    let wallet = include_str!("../../../examples/jam-native-wallet/service.ts");
+    assert!(compile_wallet(wallet, None, true).is_err());
+    assert!(compile_wallet(COUNTER, Some([1; 32]), true).is_err());
+    let p = compile_wallet(wallet, Some([1; 32]), true).unwrap();
+    assert!(p.abi["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["auth"] == "dual-v1"));
+}

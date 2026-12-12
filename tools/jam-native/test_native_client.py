@@ -95,3 +95,34 @@ class WalletTest(unittest.TestCase):
         raw = "AA=="
         with self.assertRaises(ValueError):
             nonce_at(read, self.abi, 8, "final", self.owner)
+
+
+class DualWalletTest(unittest.TestCase):
+    def test_separate_keys_and_packets(self):
+        from native_client import dual_address, sign_dual
+        abi = {"domain": list(range(32)), "actions": [
+            dict(auth="dual-v1", fields=["from"], types=["address"], name="claim", selector=None)
+        ]}
+        for tag, size, sig_size in [(0, 32, 64), (5, 1952, 3309)]:
+            public = bytes(size)
+            owner = dual_address(tag, public)
+            self.assertEqual(owner[0], tag)
+            messages = []
+            def sign(message):
+                messages.append(message)
+                return bytes(sig_size)
+            packet = sign_dual(abi, 4, tag, public, sign, 2, "claim", **{"from": owner})
+            body = pack("<Q", 2) + owner
+            self.assertEqual(packet, bytes([tag]) + public + bytes(sig_size) + body)
+            self.assertEqual(messages, [b"JAMSCRIPT_NATIVE_DUAL_V1" + bytes([tag]) +
+                                        bytes(range(32)) + pack("<I", 4) + body])
+            with self.assertRaises(ValueError):
+                sign_dual(abi, 4, tag, public, sign, 2, "claim", **{"from": bytes(32)})
+            with self.assertRaises(ValueError):
+                sign_dual(abi, 4, tag, public, lambda _: b"", 2, "claim", **{"from": owner})
+
+    def test_invalid_keys(self):
+        from native_client import dual_address
+        for tag, size in [(0, 1952), (5, 32), (1, 32), (5, 1951)]:
+            with self.assertRaises(ValueError):
+                dual_address(tag, bytes(size))

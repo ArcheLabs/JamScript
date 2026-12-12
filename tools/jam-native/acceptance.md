@@ -189,3 +189,45 @@ d0b07796c6bb9f8187be05bd9a90c813afc7938a4d9d197ad75cdf985130f654 DST9IH1d2fpSzaV
 独立 query.py --nonces 在 10224981 复核余额与 nonce，记录变更次数为 3 / 2。
 负例以工作包 Ready、累积推进和状态未变为依据，无应用层错误回执。
 五个示例重新构建成功，钱包代码与 ABI 逐字节一致。临时网络已关闭。
+
+## 2026-12-12 上海时间 · 原生 JAM 双算法钱包
+
+在隔离的 Jamixir 0.8.1 六节点 tiny 网络上使用 Bootstrap 0.2.0，
+CPU 配额 1.8。早期原型服务 114786570 在钱包操作前停止测试。
+最终方案为两个算法分别派生带类型标记的地址，使用新的签名域与服务。
+
+- 服务 2267258899 在 slot 10225158 创建，10225162 确认代码。
+- Bootstrap 工作包为 `7b2424288d3ab0e769349a3f4b3d0a98bf9afef7a75b1bf8392cd6dbd8d43156`。
+- 公开签名域为 `726fe1750b245f1ddc0f8b7d8a3d99fd6c6f4519c3a013aae3ee2bbbf8b563ea`。
+- 代码 BLAKE2b-256 为 `caf10fc7dfa4f0e7f8b3d6adc3f6cbebe8093adc08c065d0e5e5d3c1ba8f61b4`。
+- 复现使用 README 的 dual-v1 步骤。重建同一产物时指定上述域，独立新部署另选新域。
+- 双算法文件 79784 字节，重新构建的 ABI 和 PVM 文件逐字节相同。
+  原 Ed25519 配置按上轮签名域重建后与原先的 37487 字节文件一致。
+
+A 使用 ML-DSA-65，B 使用 Ed25519。gas 样本仅覆盖 refine 中的认证区间，
+含解析、地址派生和验签。负例不更新存储中的上一次样本，故以下不列其 gas。
+payload 字节数不含工作包外层。每个方向仅一次转账，数据仅供本次测试参考。
+
+| 操作 | 累积 slot | A / B 余额 | A / B nonce | payload 字节 | 认证 gas |
+| --- | --- | --- | --- | --- | --- |
+| A 发行 100 | 10225170 | 100 / 未创建 | 1 / 0 | 5318 | 20665451 |
+| 修改公钥 | 10225175 | 100 / 未创建 | 1 / 0 | 5350 | — |
+| 签名后修改金额 | 10225181 | 100 / 未创建 | 1 / 0 | 5350 | — |
+| A 向 B 转 30 | 10225186 | 70 / 30 | 2 / 0 | 5350 | 20664080 |
+| 重放同一转账 | 10225191 | 70 / 30 | 2 / 0 | 5350 | — |
+| B 向 A 转 5 | 10225196 | 75 / 25 | 2 / 1 | 185 | 3933605 |
+
+按表格顺序列出工作包哈希和最终区块头哈希（Base64）。
+
+```text
+520ef624b46b9987235b1fcabdd8c5a6d50c43404ae309272c1b25691fdb45ab xXCYFgWVkRO5CxG9d1GagLATNK88UW3xL0CHsaMEQo4=
+588dfe99ec0f850b7f268fcf933195164a2e93cebb96fb106c6baa040c148135 TBc7cv3yHC2fqwdUYX9jS5Ny0zPYdouymFj9NE6fJPU=
+0066b4138cd0b848e71211e463c50c4f5a4395cf6d5400c9c935129e8830495f Fnuw2diJ/DdXQciGq76HN47lSpHb/bEGJ8Q2GHo0bOI=
+dd04cc495157e6f177035c69975171888b5e893736ca5468e15cb6446ae78a88 rLs4wPKSuUNSk73HBGWPQG4CfaUCBxmG44DnD+J7ufY=
+6a1b41175b41f71a384f4e6a8758f070e517fdeffa1d053f1e679be8e58f5857 qRv0sOYQxstLTdiRNlRjGvthiHU859WWB6ZPMYhtr5E=
+5d8aae6aced9e22a35f2db1f50de774d11d14e852ced05be49cd5ae3193eeb3a saKlRSuvDByvSKvlwDFyNMX+LTaNy70/MS/LXLU9qv4=
+```
+
+独立进程在 10225196 复核了余额、nonce、变更次数 3 / 2、最终认证 gas
+及链上代码原像。负例核对工作包 Ready、累积推进和状态不变，无独立拒绝回执。
+临时网络已关闭。签名测试使用公开固定种子，不适用于实际资金。

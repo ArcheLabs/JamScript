@@ -516,6 +516,13 @@ pub fn compile(source: &str) -> Result<Program> {
 }
 
 pub fn compile_with_domain(source: &str, domain: Option<[u8; 32]>) -> Result<Program> {
+    compile_wallet(source, domain, false)
+}
+
+pub fn compile_wallet(source: &str, domain: Option<[u8; 32]>, dual: bool) -> Result<Program> {
+    if dual && domain.is_none() {
+        return Err("dual wallet requires signing domain".into());
+    }
     let (ir, ast) = jamscript_parser::parse_service_v03_with_module(source, "native", "0.1.0", &[])
         .map_err(|e| e.to_string())?;
     let mut blocks = bodies(&ast)?;
@@ -618,7 +625,7 @@ pub fn compile_with_domain(source: &str, domain: Option<[u8; 32]>) -> Result<Pro
         apply.push_str(&format!("{i}=>{{\n{body}}},\n"));
         let mut info = serde_json::json!({
             "name": a.name,
-            "auth": if signed {"ed25519-v1"} else {"public"},
+            "auth": if dual {"dual-v1"} else if signed {"ed25519-v1"} else {"public"},
             "selector": multi.then(|| jamscript_ir::selector_hex(selector)),
             "fields": a.input.iter().map(|f| &f.name).collect::<Vec<_>>(),
         });
@@ -658,6 +665,12 @@ pub fn compile_with_domain(source: &str, domain: Option<[u8; 32]>) -> Result<Pro
     apply.push_str(&format!(
         "const SIGNING_DOMAIN:Option<[u8;32]>={domain:?};\n"
     ));
+    apply.push_str(&format!("const DUAL:bool={dual};\n"));
+    if dual {
+        apply.push_str(
+            "#[cfg(target_arch=\"riscv64\")] polkavm_derive::min_stack_size!(1024*1024);\n",
+        );
+    }
     Ok(Program {
         rust: decode + "None}\n" + apply.as_str(),
         abi,

@@ -262,7 +262,7 @@ fn polkadot_sign_raw_message(message: &[u8]) -> Vec<u8> {
     wrapped
 }
 
-fn verify_ml_dsa_65(
+pub fn verify_ml_dsa_65(
     public_key: &[u8],
     signature: &[u8],
     message: &[u8],

@@ -11,7 +11,9 @@ trap 'rm -rf -- "$stage"' EXIT
 cargo run --locked --quiet -p jamscript-target-native -- "$source_file" "$stage/abi.json" >"$stage/program.rs"
 cd "$guest"
 mv "$stage/program.rs" src/program.rs
-cargo jam-build --profile production --out-dir "$stage" -- --locked
+features=()
+if [[ ${JAM_WALLET_PROFILE:-} == dual-v1 ]]; then features+=(--features dual); fi
+cargo jam-build --profile production --out-dir "$stage" -- --locked "${features[@]}"
 python3 - "$stage" <<'PY'
 from pathlib import Path
 import hashlib

@@ -16,6 +16,17 @@ jam-pvm-common = { version = "=0.2.0", default-features = false, features = ["se
 jam-types = { version = "=0.2.0", default-features = false }
 polkavm-derive = "=0.38.0"
 ed25519-dalek = { version = "=2.2.0", default-features = false }
+jamscript-crypto = { path = "../../crates/jamscript-crypto", default-features = false, optional = true }
+
+[features]
+dual = ["dep:jamscript-crypto"]
+
+[[example]]
+name = "pqc_fixture"
+required-features = ["dual"]
+
+[dev-dependencies]
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
 
 [profile.production]
 inherits = "release"

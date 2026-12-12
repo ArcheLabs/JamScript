@@ -17,7 +17,12 @@ fn main() -> Result<(), String> {
             Some(d)
         }
     };
-    let program = jamscript_target_native::compile_with_domain(&source, domain)?;
+    let dual = match std::env::var_os("JAM_WALLET_PROFILE") {
+        None => false,
+        Some(profile) if profile == "dual-v1" => true,
+        _ => return Err("unknown JAM_WALLET_PROFILE".into()),
+    };
+    let program = jamscript_target_native::compile_wallet(&source, domain, dual)?;
     if let Some(path) = args.next() {
         std::fs::write(path, program.abi.to_string()).map_err(|e| e.to_string())?;
     }

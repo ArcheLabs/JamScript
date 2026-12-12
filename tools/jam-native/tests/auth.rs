@@ -36,3 +36,57 @@ fn nonce_is_exact_and_never_wraps() {
     assert!(auth::advance(Some(&[0; 7]), &[0; 8]).is_none());
     assert!(auth::advance(Some(&[255; 8]), &[255; 8]).is_none());
 }
+
+#[cfg(feature = "dual")]
+fn sender(call: &[u8]) -> Option<&[u8; 32]> {
+    call.try_into().ok()
+}
+
+#[test]
+#[cfg(feature = "dual")]
+fn dual_wallet_context_and_key_binding() {
+    use fips204::{
+        ml_dsa_65,
+        traits::{KeyGen, SerDes, Signer as MlSigner},
+    };
+    let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[6; 32]);
+    let pk = pk.into_bytes();
+    let ed = SigningKey::from_bytes(&[7; 32]);
+    let epk = ed.verifying_key().to_bytes();
+    let domain = [8u8; 32];
+    for (tag, public) in [(0u8, &epk[..]), (5, &pk[..])] {
+        let from = auth::dual_address(tag, public).unwrap();
+        assert_eq!(from[0], tag);
+        let body = [&[0u8; 8][..], &from].concat();
+        let message = [
+            b"JAMSCRIPT_NATIVE_DUAL_V1".as_slice(),
+            &[tag],
+            &domain,
+            &4u32.to_le_bytes(),
+            &body,
+        ]
+        .concat();
+        let sig = if tag == 0 {
+            ed.sign(&message).to_bytes().to_vec()
+        } else {
+            sk.try_sign_with_seed(&[9; 32], &message, jamscript_crypto::ML_DSA_65_CONTEXT)
+                .unwrap()
+                .to_vec()
+        };
+        let packet = [&[tag][..], public, &sig, &body].concat();
+        assert_eq!(
+            auth::verify_dual(&domain, 4, &packet, sender),
+            Some(body.as_slice())
+        );
+        assert!(auth::verify_dual(&domain, 3, &packet, sender).is_none());
+        assert!(auth::verify_dual(&[0; 32], 4, &packet, sender).is_none());
+        for n in [0, 1, public.len() + 1, packet.len() - 1] {
+            assert!(auth::verify_dual(&domain, 4, &packet[..n], sender).is_none());
+        }
+        for n in [0, 1, public.len() + 1, packet.len() - 40, packet.len() - 1] {
+            let mut bad = packet.clone();
+            bad[n] ^= 1;
+            assert!(auth::verify_dual(&domain, 4, &bad, sender).is_none());
+        }
+    }
+}
