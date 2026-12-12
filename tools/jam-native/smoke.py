@@ -1,4 +1,5 @@
 """JIP-2 integration test for an isolated Jamixir tiny network only."""
+import argparse
 import base64
 import hashlib
 import json
@@ -65,9 +66,43 @@ def wait(check):
     raise TimeoutError("finalized state did not match")
 
 
+def load_example(example):
+    dist = Path(__file__).parent / "dist"
+    code = (dist / "jam-native-service.jam").read_bytes()
+    abi = json.loads((dist / "native.abi.json").read_text())
+    if (abi["format"] != "jamscript-native-scalar-v1" or abi["encoding"] != "u64-le"
+            or abi["codeHash"] != "0x" + digest(code).hex()):
+        raise ValueError("native ABI and guest mismatch")
+    expected = {
+        "inventory": ({"receive": ["boxes", "units"], "sell": ["amount"]},
+                      {"stock": "stock/v1", "sales": "sales/v1"}),
+        "counter": ({"increment": ["delta"]}, {"count": "counter/v1"}),
+    }
+    fields, storage = expected[example]
+    if len(abi["actions"]) != len(fields) or abi["storage"] != storage:
+        raise ValueError("build the selected example before deployment")
+    prefixes = {}
+    for action in abi["actions"]:
+        name = action["name"]
+        prefix = digest(b"jamscript/action/v1:" + name.encode())[:8] if len(fields) > 1 else b""
+        if (action["auth"] != "public" or fields[name] != action["fields"] or name in prefixes
+                or action["selector"] != ("0x" + prefix.hex() if prefix else None)):
+            raise ValueError("unexpected native action")
+        prefixes[name] = prefix
+
+    def payload(name, **args):
+        if args.keys() != set(fields[name]):
+            raise ValueError("argument mismatch")
+        return prefixes[name] + b"".join(pack("<Q", args[k]) for k in fields[name])
+
+    return code, payload
+
+
 def main():
-    blob, = (Path(__file__).parent / "dist").glob("*.jam")
-    code = blob.read_bytes()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--example", choices=("inventory", "counter"), default="counter")
+    args = parser.parse_args()
+    code, payload = load_example(args.example)
     h = digest(code)
     print("code", h.hex(), len(code), flush=True)
     params = rpc("parameters")["V1"]
@@ -89,11 +124,43 @@ def main():
     wait(matches_code)
     rpc("submitPreimage", sid, encode(code))
     wait(lambda b: rpc("servicePreimage", b, sid, encode(h)) == encode(code))
+    if args.example == "inventory":
+        inventory(sid, h, matches_code, payload)
+        return
     for delta, total in [(3, 3), (5, 8)]:
-        submit(sid, pack("<Q", delta), h)
+        submit(sid, payload("increment", delta=delta), h)
         wait(lambda b: matches_code(b) and
              rpc("serviceValue", b, sid, encode(b"counter/v1")) == encode(pack("<Q", total)))
         print("counter", total, flush=True)
+
+
+def inventory(sid, code_hash, matches_code, payload):
+    def totals(block):
+        def read(key):
+            raw = rpc("serviceValue", block, sid, encode(key))
+            return None if raw is None else int.from_bytes(decode(raw), "little")
+        return read(b"stock/v1"), read(b"sales/v1")
+
+    def last_accumulation(block):
+        # GP 0.8.1 version-0 service account ends in creation, last accumulation, parent.
+        account = decode(rpc("serviceData", block, sid))
+        if len(account) != 105 or account[0] != 0:
+            raise ValueError("unknown account layout")
+        return int.from_bytes(account[-8:-4], "little")
+
+    for name, values, expected in [
+        ("receive", {"units": 4, "boxes": 3}, (12, None)),
+        ("sell", {"amount": 5}, (7, 5)),
+        ("sell", {"amount": 8}, (7, 5)),
+        ("sell", {"amount": 2}, (5, 7)),
+    ]:
+        previous = last_accumulation(rpc("finalizedBlock")["header_hash"])
+        submit(sid, payload(name, **values), code_hash)
+        block = wait(lambda b: matches_code(b) and last_accumulation(b) > previous and b)
+        actual = totals(block)
+        print(name, values, "accumulated", last_accumulation(block), actual, flush=True)
+        if actual != expected:
+            raise ValueError("unexpected inventory totals", expected, actual)
 
 
 if __name__ == "__main__":

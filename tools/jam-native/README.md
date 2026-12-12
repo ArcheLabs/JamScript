@@ -1,13 +1,34 @@
-# Experimental native JAM counter
+# Experimental native JAM scalar services
 
-This target exercises the JamScript 0.3 parser and checks the complete TypeScript
-AST against a single public scalar addition. It specializes a Rust service with
-the declared storage schema. Only the form in
-[service.ts](../../examples/jam-native-counter/service.ts) is supported.
-The payload and stored total are one little-endian u64 each. Refine checks the
-payload length. Accumulate adds successful results in order, starting at zero.
-Overflow traps. This public example has no replay protection or wallet protocol.
-Never use it for assets.
+The JamScript 0.3 parser returns metadata and a single syntax tree to the native
+compiler. It lowers public actions to Rust for jam-pvm-common 0.2.0. Try the
+[counter](../../examples/jam-native-counter/service.ts) or the two-action
+[inventory service](../../examples/jam-native-inventory/service.ts).
+
+## Language and execution
+
+Use named jam imports, scalar u64 states with distinct schemas, publicAction()
+and execute(ctx, input). Each statement must be a scalar set. Expressions
+support input fields, nonnegative bigint literals, state.get() ?? fallback,
+parentheses and checked +, -, *, /, %. Later statements see earlier assignments.
+Unsupported syntax and wallet authorization fail compilation.
+
+Refine checks the selector and payload length. Accumulate processes successful
+outputs in order. It stages the final value of each written key before any
+storage write for that item. Arithmetic overflow, underflow and division or
+remainder by zero skip that item without an application rejection receipt.
+This does not provide wallet authorization, replay protection or asset safety.
+
+## Experimental wire format
+
+The build produces jam-native-service.jam and native.abi.json in dist. Verify
+codeHash against BLAKE2b-256 of the exact blob before encoding a call. A
+single-action service accepts only its fields, preserving the original Counter
+payload. Multi-action services prefix the fields with the eight selector bytes
+from jamscript_ir::action_selector. Adding a second action changes the wire
+format. Serialize fields as little-endian u64 values in ABI order. Storage
+keys are schema bytes and stored values are little-endian u64. A missing key
+has no stored value. The source controls its fallback.
 
 ## Build on Linux x86-64
 
@@ -15,9 +36,9 @@ From the repository root with the pinned Rust nightly and rust-src installed:
 
 ```sh
 cargo install cargo-jam-build --version 0.2.0 --locked
-cargo test --locked -p jamscript-target-native
+cargo test --locked -p jamscript-parser -p jamscript-target-native
 scripts/build-jam-native.sh
-sha256sum tools/jam-native/dist/jam-native-counter.jam
+sha256sum tools/jam-native/dist/jam-native-service.jam
 ```
 
 The guest has its own lockfile. The host parser still uses the existing workspace.
@@ -57,6 +78,9 @@ Use only this disposable container.
 docker exec js-jam-tiny tail /tmp/node0.log
 pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny) &&
   nsenter -t "$pid" -n python3 tools/jam-native/smoke.py
+# Build and run a second service on the same network.
+scripts/build-jam-native.sh examples/jam-native-inventory/service.ts
+nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example inventory
 docker stop js-jam-tiny
 ```
 
@@ -65,11 +89,10 @@ prerequisites. See the [Jamixir SDK](https://github.com/jamixir/jamixir-sdk)
 for the Bootstrap and work package formats. On timeout inspect the logged
 package hash and validator logs before running again.
 
-## Scope of the first test
+The inventory test expects 12 units received, 5 sold, an oversell of 8
+without state changes, then 2 more sold. Each check waits for a newer
+finalized service accumulation slot. Run one writer per service.
 
-The runtime uses jam-pvm-common 0.2.0. Only the host compiler uses the existing
-JamScript parser. The compiler checks the source against a parameterized AST
-pattern and emits a schema constant for a fixed guest implementation. Changing
-the action body to unsupported operations must produce a compile error.
-General expression lowering, signed actions, a stable multi-action payload ABI,
-PolkaJam validator execution and Locus migration remain open.
+Set JAMIXIR_CACHE to an absolute directory containing node.tgz and polka.tgz
+to reuse both verified release downloads. Both checksums remain mandatory.
+The ordinary jams CLI, MiniJAM deployments and Locus remain unchanged.

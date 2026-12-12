@@ -121,7 +121,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jam-native-counter"
+name = "jam-native-service"
 version = "0.1.0"
 dependencies = [
  "jam-pvm-common",

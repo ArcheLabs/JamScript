@@ -5,12 +5,12 @@ use jam_pvm_common::{
     accumulate::{accumulate_items, get_storage, set_storage},
 };
 use jam_types::*;
-include!("key.rs");
+include!("program.rs");
 
-struct ScalarAdd;
-jam_pvm_common::declare_service!(ScalarAdd);
+struct NativeService;
+jam_pvm_common::declare_service!(NativeService);
 
-impl Service for ScalarAdd {
+impl Service for NativeService {
     fn refine(
         _: CoreIndex,
         _: usize,
@@ -18,7 +18,7 @@ impl Service for ScalarAdd {
         payload: WorkPayload,
         _: WorkPackageHash,
     ) -> WorkOutput {
-        assert_eq!(payload.0.len(), 8);
+        assert!(decode(&payload.0).is_some());
         payload.0.into()
     }
 
@@ -28,12 +28,17 @@ impl Service for ScalarAdd {
                 continue;
             };
             let Ok(output) = w.result else { continue };
-            let delta = u64::from_le_bytes(output.0.try_into().expect("invalid result"));
-            let total = get_storage(KEY).map_or(0, |v| {
-                u64::from_le_bytes(v.try_into().expect("invalid storage"))
-            });
-            let next = total.checked_add(delta).expect("u64 overflow");
-            set_storage(KEY, &next.to_le_bytes()).expect("storage write failed");
+            // Invalid arithmetic rejects this item without dropping other work.
+            let _ = apply(
+                &output.0,
+                |key| {
+                    get_storage(key)
+                        .map(|v| u64::from_le_bytes(v.try_into().expect("invalid storage")))
+                },
+                |key, n| {
+                    set_storage(key, &n.to_le_bytes()).expect("storage write failed");
+                },
+            );
         }
         None
     }

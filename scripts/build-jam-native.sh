@@ -3,9 +3,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(cargo jam-build --version) == "cargo jam-build 0.2.0" ]] || { echo "Install cargo-jam-build 0.2.0" >&2; exit 1; }
 source_file=${1:-examples/jam-native-counter/service.ts}
-key=$(cargo run --locked --quiet -p jamscript-target-native -- "$source_file")
-cd tools/jam-native
-exec 9>.native-build.lock
+guest=tools/jam-native
+exec 9>"$guest/.native-build.lock"
 flock 9
-printf '%s\n' "$key" >src/key.rs
-cargo jam-build --profile production --out-dir dist -- --locked
+stage=$(mktemp -d "$PWD/$guest/.build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cargo run --locked --quiet -p jamscript-target-native -- "$source_file" "$stage/abi.json" >"$stage/program.rs"
+cd "$guest"
+mv "$stage/program.rs" src/program.rs
+cargo jam-build --profile production --out-dir "$stage" -- --locked
+python3 - "$stage" <<'PY'
+from pathlib import Path
+import hashlib
+import json
+import sys
+
+stage = Path(sys.argv[1])
+code = (stage / "jam-native-service.jam").read_bytes()
+abi = json.loads((stage / "abi.json").read_text())
+abi["codeHash"] = "0x" + hashlib.blake2b(code, digest_size=32).hexdigest()
+(stage / "native.abi.json").write_text(json.dumps(abi, indent=2) + "\n")
+PY
+mkdir -p dist
+mv "$stage/jam-native-service.jam" "$stage/native.abi.json" dist/

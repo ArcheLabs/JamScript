@@ -9,16 +9,23 @@ if [[ ${JAMIXIR_SPARSE_MEMORY:-0} == 1 ]]; then
   gcc -shared -fPIC -O2 "$src" -o "$dir/sparse.so"
   extra+=(-e LD_PRELOAD=/jam/sparse.so)
 fi
+fetch() {
+  if [[ -n ${JAMIXIR_CACHE:-} ]]; then
+    cp "$JAMIXIR_CACHE/$2" "$2"
+  else
+    curl -fLsS --retry 3 "$1" -o "$2"
+  fi
+}
 cd "$dir"
-curl -fLsS --retry 3 https://github.com/jamixir/jamixir-releases/releases/download/0.8.1/jamixir_linux-x86-64_0.8.1_tiny.tar.gz -o node.tgz
+fetch https://github.com/jamixir/jamixir-releases/releases/download/0.8.1/jamixir_linux-x86-64_0.8.1_tiny.tar.gz node.tgz
 echo 'cb74c273ac993b4f9edd9dd4c4117fe49e4ada42cf03d48e24c7faaf4e87195d  node.tgz' | sha256sum -c -
 tar xzf node.tgz
 # The bundled spec contains a 0.1.29 bootstrap. Generate the 0.2.0 dev spec.
 release=nightly-2026-12-12
 pkg=polkajam-$release-linux-x86_64
-curl -fLsS --retry 3 "https://github.com/paritytech/polkajam-releases/releases/download/$release/$pkg.tgz" -o spec-tools.tgz
-echo '36d138234087a4a97844338fb1007f70e62e99f838134d71dacdac1a79ba0653  spec-tools.tgz' | sha256sum -c -
-tar xzf spec-tools.tgz "$pkg/polkajam"
+fetch "https://github.com/paritytech/polkajam-releases/releases/download/$release/$pkg.tgz" polka.tgz
+echo '36d138234087a4a97844338fb1007f70e62e99f838134d71dacdac1a79ba0653  polka.tgz' | sha256sum -c -
+tar xzf polka.tgz "$pkg/polkajam"
 "$pkg/polkajam" --chain dev:40000 dump-spec dev.json
 python3 -c 'import json;print(json.dumps(json.load(open("dev.json")),sort_keys=True,separators=(",",":")),end="")' >canonical.json
 echo 'd57902f02b00cb289baf57ae9ed027cb9b0766bc863c4b09efbf60c9a4443f9d  canonical.json' | sha256sum -c -

@@ -1,3 +1,5 @@
 /src/key.rs
 /dist/
 /.native-build.lock
+/src/program.rs
+/.build.*/

@@ -29,7 +29,15 @@ pub fn parse_service_v02(
     package_version: &str,
     native_modules: &[String],
 ) -> Result<ServiceIr, ParseError> {
-    parse_service_formal(source, package_name, package_version, native_modules, "0.2")
+    parse_service_formal(
+        source,
+        package_name,
+        package_version,
+        native_modules,
+        "0.2",
+        true,
+    )
+    .map(|(ir, _)| ir)
 }
 
 pub fn parse_service_v03(
@@ -38,7 +46,33 @@ pub fn parse_service_v03(
     package_version: &str,
     native_modules: &[String],
 ) -> Result<ServiceIr, ParseError> {
-    parse_service_formal(source, package_name, package_version, native_modules, "0.3")
+    parse_service_formal(
+        source,
+        package_name,
+        package_version,
+        native_modules,
+        "0.3",
+        true,
+    )
+    .map(|(ir, _)| ir)
+}
+
+/// Provide the exact syntax tree used for metadata to backends lowering execute bodies.
+/// Unlike metadata-only parsing, enforce early TypeScript syntax diagnostics here.
+pub fn parse_service_v03_with_module(
+    source: &str,
+    package_name: &str,
+    package_version: &str,
+    native_modules: &[String],
+) -> Result<(ServiceIr, Module), ParseError> {
+    parse_service_formal(
+        source,
+        package_name,
+        package_version,
+        native_modules,
+        "0.3",
+        false,
+    )
 }
 
 fn parse_service_formal(
@@ -47,7 +81,8 @@ fn parse_service_formal(
     package_version: &str,
     native_modules: &[String],
     language_version: &str,
-) -> Result<ServiceIr, ParseError> {
+    no_early_errors: bool,
+) -> Result<(ServiceIr, Module), ParseError> {
     let cm: Lrc<SourceMap> = Default::default();
     let file = cm.new_source_file(
         Lrc::new(FileName::Custom("service.ts".into())),
@@ -58,7 +93,7 @@ fn parse_service_formal(
             tsx: false,
             decorators: false,
             dts: false,
-            no_early_errors: true,
+            no_early_errors,
             disallow_ambiguous_jsx_like: false,
         }),
         EsVersion::Es2022,
@@ -78,10 +113,10 @@ fn parse_service_formal(
     let mut queries = Vec::new();
     let mut native_imports = Vec::new();
     let mut aliases = std::collections::BTreeMap::new();
-    for item in module.body {
+    for item in &module.body {
         match item {
             ModuleItem::ModuleDecl(ModuleDecl::Import(import)) => collect_import(
-                &import,
+                import,
                 native_modules,
                 &mut native_imports,
                 language_version,
@@ -94,7 +129,7 @@ fn parse_service_formal(
                 // and are not part of the JamScript metadata IR.
             }
             ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export)) => {
-                let Decl::Var(var) = export.decl else {
+                let Decl::Var(var) = &export.decl else {
                     return Err(diag(
                         "1002",
                         "only `export const` declarations are supported",
@@ -106,36 +141,36 @@ fn parse_service_formal(
                         "only `export const` declarations are supported",
                     ));
                 }
-                for declarator in var.decls {
-                    let Pat::Ident(binding) = declarator.name else {
+                for declarator in &var.decls {
+                    let Pat::Ident(binding) = &declarator.name else {
                         return Err(diag("1004", "destructuring declarations are not supported"));
                     };
-                    let Some(init) = declarator.init else {
+                    let Some(init) = &declarator.init else {
                         return Err(diag("1005", "exported declaration needs an initializer"));
                     };
-                    match call_name(&init).as_deref() {
+                    match call_name(init).as_deref() {
                         Some("action") => actions.push(parse_scriptc_action(
                             binding.id.sym.as_ref(),
-                            &init,
+                            init,
                             &aliases,
                         )?),
-                        Some("query") => queries.push(parse_query(binding.id.sym.as_ref(), &init)?),
+                        Some("query") => queries.push(parse_query(binding.id.sym.as_ref(), init)?),
                         _ => return Err(diag("1002", "exports must be action(...) or query(...)")),
                     }
                 }
             }
             ModuleItem::Stmt(Stmt::Decl(Decl::Var(var))) if var.kind == VarDeclKind::Const => {
-                for declarator in var.decls {
-                    let Pat::Ident(binding) = declarator.name else {
+                for declarator in &var.decls {
+                    let Pat::Ident(binding) = &declarator.name else {
                         return Err(diag("1004", "destructuring declarations are not supported"));
                     };
-                    let Some(init) = declarator.init else {
+                    let Some(init) = &declarator.init else {
                         return Err(diag("1031", "state declaration needs an initializer"));
                     };
-                    if is_type_constructor(&init) {
-                        aliases.insert(binding.id.sym.to_string(), parse_type(&init, &aliases)?);
+                    if is_type_constructor(init) {
+                        aliases.insert(binding.id.sym.to_string(), parse_type(init, &aliases)?);
                     } else {
-                        states.push(parse_state(binding.id.sym.as_ref(), &init, &aliases)?);
+                        states.push(parse_state(binding.id.sym.as_ref(), init, &aliases)?);
                     }
                 }
             }
@@ -168,16 +203,19 @@ fn parse_service_formal(
         return Err(diag("1032", "duplicate native imports are not supported"));
     }
     validate_service(&states, &actions, &queries)?;
-    Ok(ServiceIr {
-        package_name: package_name.into(),
-        package_version: package_version.into(),
-        language_version: language_version.into(),
-        source: source.into(),
-        states,
-        actions,
-        queries,
-        native_imports,
-    })
+    Ok((
+        ServiceIr {
+            package_name: package_name.into(),
+            package_version: package_version.into(),
+            language_version: language_version.into(),
+            source: source.into(),
+            states,
+            actions,
+            queries,
+            native_imports,
+        },
+        module,
+    ))
 }
 
 fn collect_import(

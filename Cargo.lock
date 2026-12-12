@@ -2173,9 +2173,9 @@ version = "0.1.0"
 dependencies = [
  "jamscript-ir",
  "jamscript-parser",
- "swc_common",
+ "serde_json",
  "swc_ecma_ast",
- "swc_ecma_parser",
+ "tempfile",
 ]
 
 [[package]]
