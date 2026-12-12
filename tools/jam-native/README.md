@@ -225,3 +225,68 @@ The storage key is a zero byte followed by ASCII `last-auth-gas/v1`.
 It holds the most recently accepted sample across the whole service. Use a
 single writer. Rejected packets leave this reading unchanged. This excludes
 the rest of refine, accumulation and work package overhead.
+
+## Using jams native from a checkout
+
+The experimental commands use the original source checkout, Python 3.11+,
+Node 24 and the Rust toolchain above. Run the network script in a separate
+terminal first. The CLI uses loopback JIP-2 port 19800 in the container
+network namespace. It does not start validators or expose ports. Existing
+top-level build and deploy commands retain their original behavior.
+
+```bash
+cargo build --locked -p jamscript-cli
+(cd packages/client && npm ci && npm run build)
+export PATH="$PWD/target/debug:$PATH"
+work=$(mktemp -d)
+jams native build examples/jam-native-wallet/service.ts --profile dual-v1 --output "$work/art"
+jams native keygen "$work/alice.key" --kind ml-dsa-65 >"$work/alice.json"
+jams native keygen "$work/bob.key" --kind ed25519 >"$work/bob.json"
+alice=$(node -p "require('$work/alice.json').address")
+bob=$(node -p "require('$work/bob.json').address")
+pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
+native_tiny() { nsenter -t "$pid" -n "$PWD/target/debug/jams" native "$@"; }
+native_tiny deploy "$work/art" >"$work/deploy.json"
+sid=$(node -p "require('$work/deploy.json').service")
+native_tiny call "$work/art" "$sid" issue --args '{"amount":100}' --key "$work/alice.key"
+native_tiny call "$work/art" "$sid" transfer --args "{\"to\":\"$bob\",\"amount\":30}" --key "$work/alice.key"
+native_tiny call "$work/art" "$sid" transfer --args "{\"to\":\"$alice\",\"amount\":5}" --key "$work/bob.key"
+native_tiny query "$sid" getAccount "$alice" "$bob" --abi "$work/art/native.abi.json" --nonces
+```
+
+Expect 75 and 25 with next nonces 2 and 1. Keep the working directory private.
+Key files contain plaintext test seeds and are created exclusively with mode
+0600. Never use production keys. The CLI rejects links and group/world-readable
+key files. Build writes to a new directory. Signed builds choose a fresh domain
+unless --domain is supplied. Use only a trusted local ABI and matching code.
+
+JSON goes to stdout. Save stderr too, since it contains the package hash and
+anchor before submission. Use one writer per service. A call checks final
+work package readiness and service accumulation, plus the nonce for signed
+calls. Read business state separately. A valid no-op can consume a nonce.
+After timeout check the logged package and finalized state before retrying.
+
+### Browser signature handoff
+
+Bundle the SDK with a browser bundler. The application supplies the trusted
+native ABI, service ID and the next nonce read at a finalized block. For the
+first issue of a fresh disposable wallet, the nonce is zero.
+
+```ts
+import { nativeWallet } from "@jamscript/client/native";
+
+const seed = crypto.getRandomValues(new Uint8Array(32));
+const wallet = nativeWallet(seed, "ml-dsa-65", "dual-v1");
+seed.fill(0);
+const packet = wallet.sign(abi, serviceId, 0n, "issue", { amount: 17n });
+wallet.lock();
+```
+
+Save just the Uint8Array bytes as issue.bin. This example intentionally
+discards the wallet. Locking disables further signatures on that instance.
+The CLI checks the action bytes, signer address and current nonce. The on-chain
+service verifies the signature. Never send the seed to the relay.
+
+```bash
+native_tiny call "$work/art" "$sid" issue --args '{"amount":17}' --packet issue.bin
+```

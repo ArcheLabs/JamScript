@@ -6,14 +6,14 @@ from pathlib import Path
 from native_client import nonce_at, query_at, rpc
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="jams native query" if argv is not None else None)
     parser.add_argument("service", type=int)
     parser.add_argument("query")
     parser.add_argument("addresses", nargs="*")
     parser.add_argument("--abi", type=Path, default=Path(__file__).parent / "dist/native.abi.json")
     parser.add_argument("--nonces", action="store_true", help="include each signer's next nonce")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.nonces and not args.addresses:
         parser.error("--nonces requires at least one address")
     abi = json.loads(args.abi.read_text())

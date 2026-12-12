@@ -26,5 +26,6 @@ abi = json.loads((stage / "abi.json").read_text())
 abi["codeHash"] = "0x" + hashlib.blake2b(code, digest_size=32).hexdigest()
 (stage / "native.abi.json").write_text(json.dumps(abi, indent=2) + "\n")
 PY
-mkdir -p dist
-mv "$stage/jam-native-service.jam" "$stage/native.abi.json" dist/
+out=${JAM_NATIVE_OUT:-dist}
+mkdir -p "$out"
+mv "$stage/jam-native-service.jam" "$stage/native.abi.json" "$out/"

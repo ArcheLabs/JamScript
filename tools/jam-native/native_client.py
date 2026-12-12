@@ -50,7 +50,7 @@ def _encode(abi, name, auth, args):
     actions = abi["actions"]
     action, = [a for a in actions if a["name"] == name]
     names = action["fields"]
-    types = action["types"]
+    types = action.get("types", ["u64"] * len(names))
     if len(names) != len(args) or args.keys() != set(names) or action["auth"] != auth:
         raise ValueError("invalid action arguments")
     selector = hashlib.blake2b(b"jamscript/action/v1:" + name.encode(), digest_size=32).digest()[:8]
