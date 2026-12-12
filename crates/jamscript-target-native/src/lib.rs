@@ -67,10 +67,20 @@ fn value<'a>(props: &BTreeMap<&str, &'a Prop>, key: &str) -> Result<&'a Expr> {
     }
 }
 
+const RESERVED: [&str; 7] = [
+    "ctx",
+    "input",
+    "state",
+    "u64",
+    "bool",
+    "action",
+    "publicAction",
+];
 fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
     let mut imports = BTreeSet::new();
     let mut bodies = BTreeMap::new();
-    let mut names = BTreeSet::from(["ctx", "input", "state", "u64", "action", "publicAction"]);
+    let mut names = BTreeSet::from(RESERVED);
+    let mut types = BTreeSet::new();
     for item in &ast.body {
         let (var, exported) = match item {
             ModuleItem::ModuleDecl(ModuleDecl::Import(i))
@@ -119,11 +129,12 @@ fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
             if !exported {
                 if ident(func)? != "state"
                     || props.len() != 2
-                    || ident(value(&props, "value")?)? != "u64"
+                    || !matches!(ident(value(&props, "value")?)?, "u64" | "bool")
                     || !matches!(value(&props, "schema")?, Expr::Lit(Lit::Str(_)))
                 {
-                    return Err("expected scalar u64 state".into());
+                    return Err("expected scalar state".into());
                 }
+                types.insert(ident(value(&props, "value")?)?);
                 continue;
             }
             let (auth, params) = call(value(&props, "auth")?)?;
@@ -136,8 +147,10 @@ fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
             }
             let fields = properties(value(&props, "input")?)?;
             for k in fields.keys() {
-                if ident(value(&fields, k)?)? != "u64" {
-                    return Err("expected u64 field".into());
+                let ty = ident(value(&fields, k)?)?;
+                types.insert(ty);
+                if !matches!(ty, "bool" | "u64") {
+                    return Err("expected u64 or bool field".into());
                 }
             }
             let Some(Prop::Method(m)) = props.get("execute") else {
@@ -161,54 +174,122 @@ fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
             );
         }
     }
-    if imports != BTreeSet::from(["action", "publicAction", "state", "u64"]) {
-        return Err("expected action, publicAction, state and u64 imports".into());
+    types.extend(["action", "publicAction", "state"]);
+    if !types.is_subset(&imports)
+        || !imports.is_subset(&BTreeSet::from([
+            "action",
+            "publicAction",
+            "state",
+            "u64",
+            "bool",
+        ]))
+    {
+        return Err("missing or unsupported jam imports".into());
     }
     Ok(bodies)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Scalar {
+    U64,
+    Bool,
+}
+
+impl Scalar {
+    fn of(ty: &TypeIr) -> Result<Self> {
+        match ty {
+            TypeIr::U64 => Ok(Self::U64),
+            TypeIr::Bool => Ok(Self::Bool),
+            _ => Err("only u64 and bool are supported".into()),
+        }
+    }
+    fn width(self) -> usize {
+        match self {
+            Self::U64 => 8,
+            Self::Bool => 1,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::U64 => "u64",
+            Self::Bool => "bool",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Value(Scalar, String);
+impl Value {
+    fn expect(self, ty: Scalar) -> Result<String> {
+        if self.0 != ty {
+            return Err(format!("expected {}, got {}", ty.name(), self.0.name()));
+        }
+        Ok(self.1)
+    }
 }
 
 struct Body<'a> {
     ir: &'a ServiceIr,
     action: &'a ActionIr,
-    reads: BTreeSet<usize>,
+    locals: BTreeMap<String, Value>,
+    states: BTreeSet<usize>,
     writes: BTreeSet<usize>,
 }
 
 impl Body<'_> {
-    fn state(&self, name: &str) -> Result<usize> {
-        self.ir
+    fn state(&mut self, name: &str) -> Result<usize> {
+        let i = self
+            .ir
             .states
             .iter()
             .position(|s| s.name == name)
-            .ok_or_else(|| format!("unknown state {name}"))
+            .ok_or_else(|| format!("unknown state {name}"))?;
+        self.states.insert(i);
+        Ok(i)
     }
 
-    // Source identifiers never become Rust tokens. Only validated indices,
-    // numeric literals and storage byte arrays enter generated code.
-    fn expression(&mut self, e: &Expr) -> Result<String> {
+    fn expression(&mut self, e: &Expr) -> Result<Value> {
+        use Scalar::*;
         match e {
             Expr::Paren(p) => self.expression(&p.expr),
+            Expr::Ident(id) => self
+                .locals
+                .get(id.sym.as_ref())
+                .cloned()
+                .ok_or_else(|| format!("unknown local {}", id.sym)),
+            Expr::Lit(Lit::Bool(b)) => Ok(Value(Bool, b.value.to_string())),
             Expr::Lit(Lit::BigInt(n)) => n
                 .value
                 .to_string()
                 .parse::<u64>()
-                .map(|n| format!("{n}u64"))
+                .map(|n| Value(U64, format!("{n}u64")))
                 .map_err(|_| "literal outside u64".into()),
+            Expr::Unary(u) if u.op == UnaryOp::Bang => {
+                let inner = self.expression(&u.arg)?.expect(Bool)?;
+                Ok(Value(Bool, format!("!({inner})")))
+            }
             Expr::Member(_) => {
                 let ("input", field) = member(e)? else {
                     return Err("expected input field".into());
                 };
-                let i = self
-                    .action
-                    .input
-                    .iter()
-                    .position(|f| f.name == field)
-                    .ok_or_else(|| format!("unknown input {field}"))?;
-                Ok(format!(
-                    "u64::from_le_bytes(data[{}..{}].try_into().ok()?)",
-                    i * 8,
-                    i * 8 + 8
-                ))
+                let mut pos = 0;
+                for f in &self.action.input {
+                    let ty = Scalar::of(&f.ty)?;
+                    if f.name == field {
+                        return Ok(Value(
+                            ty,
+                            match ty {
+                                Bool => format!("(data[{pos}]==1)"),
+                                U64 => format!(
+                                    "u64::from_le_bytes(data[{pos}..{}].try_into().ok()?)",
+                                    pos + 8
+                                ),
+                            },
+                        ));
+                    }
+                    pos += ty.width();
+                }
+                Err(format!("unknown input {field}"))
             }
             Expr::Bin(b) if b.op == BinaryOp::NullishCoalescing => {
                 let (callee, args) = call(&b.left)?;
@@ -219,56 +300,124 @@ impl Body<'_> {
                     return Err("get takes no arguments".into());
                 }
                 let i = self.state(state)?;
-                if !self.writes.contains(&i) {
-                    self.reads.insert(i);
-                }
-                let fallback = self.expression(&b.right)?;
-                Ok(format!("match s{i} {{ Some(v)=>v, None=>{fallback} }}"))
+                let ty = Scalar::of(&self.ir.states[i].value_type)?;
+                let fallback = self.expression(&b.right)?.expect(ty)?;
+                let key = self.ir.states[i].schema.as_bytes();
+                let convert = match ty {
+                    U64 => "v",
+                    Bool => "match v {0=>false,1=>true,_=>return None}",
+                };
+                Ok(Value(ty,format!("(match s{i}.or_else(||load(&{key:?})) {{Some(v)=>{convert},None=>{fallback}}})")))
             }
             Expr::Bin(b) => {
-                let op = match b.op {
-                    BinaryOp::Add => "checked_add",
-                    BinaryOp::Sub => "checked_sub",
-                    BinaryOp::Mul => "checked_mul",
-                    BinaryOp::Div => "checked_div",
-                    BinaryOp::Mod => "checked_rem",
-                    _ => return Err("unsupported operator".into()),
+                let lhs = self.expression(&b.left)?;
+                let rhs = self.expression(&b.right)?;
+                let ty = lhs.0;
+                let right = rhs.expect(ty)?;
+                let left = lhs.1;
+                use BinaryOp::*;
+                let op = match (ty, b.op) {
+                    (U64, Add) => "checked_add",
+                    (U64, Sub) => "checked_sub",
+                    (U64, Mul) => "checked_mul",
+                    (U64, Div) => "checked_div",
+                    (U64, Mod) => "checked_rem",
+                    (U64, Lt | LtEq | Gt | GtEq)
+                    | (Bool, LogicalAnd | LogicalOr)
+                    | (_, EqEqEq | NotEqEq) => {
+                        let op = match b.op {
+                            Lt => "<",
+                            LtEq => "<=",
+                            Gt => ">",
+                            GtEq => ">=",
+                            LogicalAnd => "&&",
+                            LogicalOr => "||",
+                            EqEqEq => "==",
+                            NotEqEq => "!=",
+                            _ => unreachable!(),
+                        };
+                        return Ok(Value(Bool, format!("(({left}) {op} ({right}))")));
+                    }
+                    _ => return Err(format!("unsupported operator {:?} on {}", b.op, ty.name())),
                 };
-                let left = self.expression(&b.left)?;
-                let right = self.expression(&b.right)?;
-                Ok(format!("({left}).{op}({right})?"))
+                Ok(Value(U64, format!("({left}).{op}({right})?")))
             }
-            _ => Err("expected u64 expression, input field or state.get() ?? default".into()),
+            _ => Err("unsupported scalar expression".into()),
         }
     }
 
-    fn emit(mut self, block: &BlockStmt) -> Result<String> {
-        let mut body = String::new();
+    fn block(&mut self, block: &BlockStmt) -> Result<String> {
+        let outer = self.locals.clone();
+        let mut out = String::new();
         for stmt in &block.stmts {
-            let Stmt::Expr(e) = stmt else {
-                return Err("only state.set statements are supported".into());
-            };
-            let (callee, args) = call(&e.expr)?;
-            let ((name, "set"), [expr]) = (member(callee)?, args.as_slice()) else {
-                return Err("expected state.set(value)".into());
-            };
-            let i = self.state(name)?;
-            let rhs = self.expression(expr)?;
-            body.push_str(&format!("let s{i}=Some({rhs});\n"));
-            self.writes.insert(i);
+            match stmt {
+                Stmt::Decl(Decl::Var(v)) if v.kind == VarDeclKind::Const && !v.declare => {
+                    for d in &v.decls {
+                        let Pat::Ident(id) = &d.name else {
+                            return Err("expected local identifier".into());
+                        };
+                        let name = id.id.sym.as_ref();
+                        if id.type_ann.is_some()
+                            || self.locals.contains_key(name)
+                            || RESERVED.contains(&name)
+                            || self.ir.states.iter().any(|s| s.name == name)
+                            || self.ir.actions.iter().any(|a| a.name == name)
+                        {
+                            return Err(format!("invalid or shadowed local {name}"));
+                        }
+                        let Value(ty, rhs) =
+                            self.expression(d.init.as_deref().ok_or("missing initializer")?)?;
+                        let token = format!("local{}", self.locals.len());
+                        out.push_str(&format!("let {token}={rhs};\n"));
+                        self.locals.insert(name.into(), Value(ty, token));
+                    }
+                }
+                Stmt::If(branch) => {
+                    let cond = self.expression(&branch.test)?.expect(Scalar::Bool)?;
+                    let Stmt::Block(yes) = &*branch.cons else {
+                        return Err("if requires a block".into());
+                    };
+                    out.push_str(&format!("if {cond} {{ {} }}", self.block(yes)?));
+                    if let Some(alt) = &branch.alt {
+                        let Stmt::Block(no) = &**alt else {
+                            return Err("else requires a block".into());
+                        };
+                        out.push_str(&format!("else {{ {} }}", self.block(no)?));
+                    }
+                }
+                Stmt::Expr(e) => {
+                    let (callee, args) = call(&e.expr)?;
+                    let ((name, "set"), [expr]) = (member(callee)?, args.as_slice()) else {
+                        return Err("expected state.set(value)".into());
+                    };
+                    let i = self.state(name)?;
+                    let ty = Scalar::of(&self.ir.states[i].value_type)?;
+                    let rhs = self.expression(expr)?.expect(ty)?;
+                    out.push_str(&format!("s{i}=Some(u64::from({rhs}));\n"));
+                    self.writes.insert(i);
+                }
+                _ => return Err("expected const, if or state.set".into()),
+            }
         }
+        self.locals = outer;
+        Ok(out)
+    }
+
+    fn emit(mut self, block: &BlockStmt) -> Result<String> {
+        let body = self.block(block)?;
         if self.writes.is_empty() {
             return Err("empty action".into());
         }
-        let key = |i: usize| self.ir.states[i].schema.as_bytes();
         let mut out = String::new();
-        for i in self.reads {
-            out.push_str(&format!("let s{i}=load(&{:?});\n", key(i)))
+        for i in self.states {
+            out.push_str(&format!("let mut s{i}:Option<u64>=None;\n"))
         }
         out.push_str(&body);
-        // All arithmetic must succeed before the first host write.
         for i in self.writes {
-            out.push_str(&format!("save(&{:?},s{i}?);\n", key(i)))
+            out.push_str(&format!(
+                "if let Some(v)=s{i} {{save(&{:?},v);}}\n",
+                self.ir.states[i].schema.as_bytes()
+            ))
         }
         Ok(out)
     }
@@ -283,70 +432,85 @@ pub fn compile(source: &str) -> Result<Program> {
     let (ir, ast) = jamscript_parser::parse_service_v03_with_module(source, "native", "0.1.0", &[])
         .map_err(|e| e.to_string())?;
     let mut blocks = bodies(&ast)?;
+    let mut storage = BTreeMap::new();
+    let mut storage_types = BTreeMap::new();
     let mut schemas = BTreeSet::new();
     for s in &ir.states {
-        if s.kind != StateKind::Scalar || s.value_type != TypeIr::U64 || !schemas.insert(&s.schema)
-        {
-            return Err("expected distinct scalar u64 schemas".into());
+        if s.kind != StateKind::Scalar || !schemas.insert(&s.schema) {
+            return Err("expected distinct scalar schemas".into());
         }
+        storage.insert(&s.name, &s.schema);
+        storage_types.insert(&s.name, Scalar::of(&s.value_type)?.name());
     }
     if ir.actions.is_empty() || blocks.len() != ir.actions.len() {
         return Err("expected public actions".into());
     }
+    let mixed = ir
+        .actions
+        .iter()
+        .any(|a| a.input.iter().any(|f| f.ty == TypeIr::Bool))
+        || ir.states.iter().any(|s| s.value_type == TypeIr::Bool);
     let multi = ir.actions.len() > 1;
     let mut selectors = BTreeSet::new();
+    let mut actions = Vec::new();
     let mut decode = String::from("fn decode(p:&[u8])->Option<(usize,&[u8])>{\n");
-    let mut apply=String::from("#[allow(unused_variables)]\nfn apply(p:&[u8],load:impl Fn(&[u8])->Option<u64>,mut save:impl FnMut(&[u8],u64))->Option<()>{\nlet (id,data)=decode(p)?;match id {\n");
+    let mut apply=String::from("#[allow(unused_variables,unused_mut,unused_assignments,unused_parens)]\nfn apply(p:&[u8],load:impl Fn(&[u8])->Option<u64>,mut save:impl FnMut(&[u8],u64))->Option<()>{\nlet (id,data)=decode(p)?;match id {\n");
     for (i, a) in ir.actions.iter().enumerate() {
         let selector = action_selector(&a.name);
-        if a.auth != AuthKind::Public
-            || !selectors.insert(selector)
-            || a.input.iter().any(|f| f.ty != TypeIr::U64)
-        {
+        if a.auth != AuthKind::Public || !selectors.insert(selector) {
             return Err("invalid public action or selector collision".into());
         }
         let offset = if multi { 8 } else { 0 };
-        let len = offset + a.input.len() * 8;
-        let guard = if multi {
+        let mut len = offset;
+        let mut guard = if multi {
             format!(" && p.starts_with(&{selector:?})")
         } else {
             String::new()
         };
+        let mut field_types = Vec::new();
+        for field in &a.input {
+            let ty = Scalar::of(&field.ty)?;
+            if ty == Scalar::Bool {
+                guard.push_str(&format!(" && p[{len}]<=1"))
+            }
+            field_types.push(ty.name());
+            len += ty.width();
+        }
         decode.push_str(&format!(
             "if p.len()=={len}{guard} {{return Some(({i},&p[{offset}..]))}}\n"
         ));
         let body = Body {
             ir: &ir,
             action: a,
-            reads: BTreeSet::new(),
+            states: BTreeSet::new(),
+            locals: BTreeMap::new(),
             writes: BTreeSet::new(),
         }
         .emit(blocks.remove(&a.name).ok_or("missing action")?)
         .map_err(|e| format!("{}: {e}", a.name))?;
         apply.push_str(&format!("{i}=>{{\n{body}}},\n"));
+        let mut info = serde_json::json!({
+            "name": a.name,
+            "auth": "public",
+            "selector": multi.then(|| jamscript_ir::selector_hex(selector)),
+            "fields": a.input.iter().map(|f| &f.name).collect::<Vec<_>>(),
+        });
+        if mixed {
+            info["types"] = serde_json::json!(field_types);
+        }
+        actions.push(info);
     }
-    let actions = ir
-        .actions
-        .iter()
-        .map(|a| {
-            serde_json::json!({
-                "name": a.name,
-                "auth": "public",
-                "selector": multi.then(|| jamscript_ir::selector_hex(action_selector(&a.name))),
-                "fields": a.input.iter().map(|f| &f.name).collect::<Vec<_>>(),
-            })
-        })
-        .collect::<Vec<_>>();
-    let storage = ir
-        .states
-        .iter()
-        .map(|s| (&s.name, &s.schema))
-        .collect::<BTreeMap<_, _>>();
+    let mut abi = serde_json::json!({
+        "format":"jamscript-native-scalar-v1", "encoding":"u64-le",
+        "actions":actions,"storage":storage,
+    });
+    if mixed {
+        abi["format"] = "jamscript-native-scalar-v2".into();
+        abi["encoding"] = "packed-le".into();
+        abi["storageTypes"] = serde_json::json!(storage_types);
+    }
     Ok(Program {
         rust: decode + "None}\n" + apply.as_str() + "_=>return None,}\nSome(())}\n",
-        abi: serde_json::json!({
-            "format":"jamscript-native-scalar-v1", "encoding":"u64-le",
-            "actions":actions, "storage":storage,
-        }),
+        abi,
     })
 }

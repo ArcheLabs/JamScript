@@ -2,16 +2,25 @@
 
 The JamScript 0.3 parser returns metadata and a single syntax tree to the native
 compiler. It lowers public actions to Rust for jam-pvm-common 0.2.0. Try the
-[counter](../../examples/jam-native-counter/service.ts) or the two-action
-[inventory service](../../examples/jam-native-inventory/service.ts).
+[counter](../../examples/jam-native-counter/service.ts), the two-action
+[inventory service](../../examples/jam-native-inventory/service.ts) or the
+[reservation example](../../examples/jam-native-limit/service.ts).
 
 ## Language and execution
 
-Use named jam imports, scalar u64 states with distinct schemas, publicAction()
-and execute(ctx, input). Each statement must be a scalar set. Expressions
-support input fields, nonnegative bigint literals, state.get() ?? fallback,
-parentheses and checked +, -, *, /, %. Later statements see earlier assignments.
-Unsupported syntax and wallet authorization fail compilation.
+Use named imports from `jam`, scalar `u64` or `bool` states with distinct schemas,
+`publicAction()` and `execute(ctx, input)`. Actions support block-scoped
+`const` bindings with inferred types, braced `if` and optional braced `else`,
+and `state.set(value)`. Shadowing and mutable locals are rejected.
+
+- Read a field with `input.name` or a state with `state.get() ?? fallback`.
+  Fallbacks are lazy. Reads see earlier assignments in the same action.
+- Use nonnegative bigint literals and checked `+`, `-`, `*`, `/`, `%` for u64.
+  Numeric ordering comparisons return bool.
+- Use `true`, `false`, `!`, short-circuit `&&` and `||` for booleans.
+  Strict equality and inequality require matching operand types.
+- Conditions must be bool. Only the selected branch runs. No implicit type
+  conversions or wallet authorization are supported.
 
 Refine checks the selector and payload length. Accumulate processes successful
 outputs in order. It stages the final value of each written key before any
@@ -26,9 +35,15 @@ codeHash against BLAKE2b-256 of the exact blob before encoding a call. A
 single-action service accepts only its fields, preserving the original Counter
 payload. Multi-action services prefix the fields with the eight selector bytes
 from jamscript_ir::action_selector. Adding a second action changes the wire
-format. Serialize fields as little-endian u64 values in ABI order. Storage
-keys are schema bytes and stored values are little-endian u64. A missing key
-has no stored value. The source controls its fallback.
+format. Serialize fields in ABI order without padding.
+
+- Pure u64 services keep v1 with eight-byte little-endian fields.
+- Services using boolean inputs or storage use v2. The action's `types` array
+  corresponds to `fields`. A bool input occupies one byte, exactly 0 or 1.
+  Refine rejects noncanonical values even when the action ignores that field.
+- Storage keys are schema bytes. Both versions store eight-byte little-endian
+  words. In v2, `storageTypes` distinguishes u64 from bool (0 or 1). A missing
+  key differs from false. The source controls its fallback.
 
 ## Build on Linux x86-64
 
@@ -37,6 +52,7 @@ From the repository root with the pinned Rust nightly and rust-src installed:
 ```sh
 cargo install cargo-jam-build --version 0.2.0 --locked
 cargo test --locked -p jamscript-parser -p jamscript-target-native
+python3 -m unittest discover tools/jam-native
 scripts/build-jam-native.sh
 sha256sum tools/jam-native/dist/jam-native-service.jam
 ```
@@ -81,6 +97,8 @@ pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny) &&
 # Build and run a second service on the same network.
 scripts/build-jam-native.sh examples/jam-native-inventory/service.ts
 nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example inventory
+scripts/build-jam-native.sh examples/jam-native-limit/service.ts
+nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example limit
 docker stop js-jam-tiny
 ```
 
@@ -92,6 +110,9 @@ package hash and validator logs before running again.
 The inventory test expects 12 units received, 5 sold, an oversell of 8
 without state changes, then 2 more sold. Each check waits for a newer
 finalized service accumulation slot. Run one writer per service.
+The reservation test starts at 6 units, rejects disabled and over-limit
+requests, and then accepts the last 4 units. The denied flag belongs to this
+example and only records the most recent decision.
 
 Set JAMIXIR_CACHE to an absolute directory containing node.tgz and polka.tgz
 to reuse both verified release downloads. Both checksums remain mandatory.

@@ -72,3 +72,45 @@ sell (2,) accumulated 10224557 (5, 7)
 b'stock/v1' 5
 b'sales/v1' 7
 ```
+
+## 第二阶段续 · 条件分支和布尔状态
+
+2026-12-12，上海时间。使用隔离的 Jamixir 0.8.1 六节点临时网络。
+限额服务 3731608179 使用标量 ABI v2，代码大小为 9972 字节。
+SHA-256 为 `f9ecc397b6757988f5abc74be694167d4a5449ba8cef90a5579cddb05882702e`。
+复查时核对了 finalized 服务代码哈希、完整代码和两个存储键。重新构建的文件与部署产物逐字节一致。
+
+| 开关 | 请求额度 | 已用 | 最近一次拒绝 | 已最终确认的累积 slot |
+|---|---:|---:|---|---:|
+| 开 | 6 | 6 | 否 | 10224623 |
+| 关 | 1 | 6 | 是 | 10224630 |
+| 开 | 5 | 6 | 是 | 10224634 |
+| 开 | 4 | 10 | 否 | 10224640 |
+
+开关是测试输入，不代表身份授权。拒绝标记是示例业务状态，不提供通用拒绝回执。
+本轮 Counter、Inventory 重新构建并校验编码，只有限额服务部署到本轮临时链。
+
+```text
+code 26241599f84813afcd0dce3e25530d57d1d591cf1b17777f8c7c30675dc06f70 9972
+finalized {'header_hash': 'hm1iNGXt1g5F1ONPDW5i0w87Wk78FNqNPeiPhS9cKbM=', 'slot': 10224604}
+submit 0 {'header_hash': 'y27FwVJewsqgOYanggmFjNaxCewyzIeWIblwdC/sx5U=', 'slot': 10224607} b8541fd5931ac028ba9340715bd28e1d9fd57847879acd1a7be09b3fa02590f1
+finalized {'header_hash': 'DjraDfDkZIOZi0n0SiXnE9GipVo8tmSX3f1XHmJy5xk=', 'slot': 10224609}
+service 3731608179
+finalized {'header_hash': 'DjraDfDkZIOZi0n0SiXnE9GipVo8tmSX3f1XHmJy5xk=', 'slot': 10224609}
+finalized {'header_hash': '0raVbsWa2JFu82i9s92YX6dDfl0Tzf1wKpbVrnrZaGQ=', 'slot': 10224619}
+submit 3731608179 {'header_hash': 'xu6gngkRf3Vq2oVMPsqZozbB1uJUKoiBIcjIibAny4U=', 'slot': 10224621} 86bedf19b2c17de5e5d782830eaa149101bc0c72efcc55665aba35d096d4aebf
+finalized {'header_hash': '6Cps+ia5UUFwT0sjyDrePwcDtcynfSh4YmJe9Wo4LoA=', 'slot': 10224623}
+reserve {'enabled': True, 'amount': 6} accumulated 10224623 (6, 0)
+submit 3731608179 {'header_hash': '2Sau8RP138kEgZfyBDSX7pK2TC35zLmDyBa7pLMNxsQ=', 'slot': 10224624} b45bc58762d5c1472795224f696b46f9d1eb0d6f2167dacab0bad9676bdbf85c
+finalized {'header_hash': 'hZfgzq8uZl9ZvL++XFzZuit4sMvqmg8Nnk6sWRyjqec=', 'slot': 10224630}
+reserve {'enabled': False, 'amount': 1} accumulated 10224630 (6, 1)
+submit 3731608179 {'header_hash': 'czWpg5b+94Q5PvhDP0x8t/F6dgg7Q5rz+CqZWD1a9tA=', 'slot': 10224632} d9f9e23cb6995b440c93710bdefa2f8cd506586d9bfbfe749c878befc306f72e
+finalized {'header_hash': 'cOgYGMcw8B3SIYMRidqt12ZZoY6KeFZBKqQiWL21jEk=', 'slot': 10224634}
+reserve {'enabled': True, 'amount': 5} accumulated 10224634 (6, 1)
+submit 3731608179 {'header_hash': 'OxuMsXb3hlg8U+1Oj+kK6Cqy5/EI1DmsEZbJbqOVkl0=', 'slot': 10224636} 9245e4924b9e73a27614f19ba8ec4ebb30c994488671ace5f7eabc917fae1734
+finalized {'header_hash': 'XhoOrXmhCYSR/54ZkUokkRCqWEWYS1OF2NoLmVKQADg=', 'slot': 10224640}
+reserve {'enabled': True, 'amount': 4} accumulated 10224640 (10, 0)
+{'header_hash': '1+15CFgZr3uJQCsmJMQa3GslaD/ywV28r3g6Div08c0=', 'slot': 10224643} 26241599f84813afcd0dce3e25530d57d1d591cf1b17777f8c7c30675dc06f70
+b'used/v1' 10
+b'denied/v1' 0
+```

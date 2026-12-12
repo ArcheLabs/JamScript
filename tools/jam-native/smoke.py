@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import secrets
-from struct import pack
+from struct import pack, unpack
 import time
 import urllib.request
 
@@ -70,10 +70,13 @@ def load_example(example):
     dist = Path(__file__).parent / "dist"
     code = (dist / "jam-native-service.jam").read_bytes()
     abi = json.loads((dist / "native.abi.json").read_text())
-    if (abi["format"] != "jamscript-native-scalar-v1" or abi["encoding"] != "u64-le"
+    mixed = example == "limit"
+    version, encoding = (2, "packed-le") if mixed else (1, "u64-le")
+    if (abi["format"] != f"jamscript-native-scalar-v{version}" or abi["encoding"] != encoding
             or abi["codeHash"] != "0x" + digest(code).hex()):
         raise ValueError("native ABI and guest mismatch")
     expected = {
+        "limit": ({"reserve": ["enabled", "amount"]}, {"used": "used/v1", "denied": "denied/v1"}),
         "inventory": ({"receive": ["boxes", "units"], "sell": ["amount"]},
                       {"stock": "stock/v1", "sales": "sales/v1"}),
         "counter": ({"increment": ["delta"]}, {"count": "counter/v1"}),
@@ -81,26 +84,37 @@ def load_example(example):
     fields, storage = expected[example]
     if len(abi["actions"]) != len(fields) or abi["storage"] != storage:
         raise ValueError("build the selected example before deployment")
+    if mixed and abi["storageTypes"] != {"used": "u64", "denied": "bool"}:
+        raise ValueError("invalid storage types")
     prefixes = {}
+    types = {}
     for action in abi["actions"]:
         name = action["name"]
         prefix = digest(b"jamscript/action/v1:" + name.encode())[:8] if len(fields) > 1 else b""
         if (action["auth"] != "public" or fields[name] != action["fields"] or name in prefixes
                 or action["selector"] != ("0x" + prefix.hex() if prefix else None)):
             raise ValueError("unexpected native action")
+        types[name] = action["types"] if mixed else ["u64"] * len(fields[name])
+        if mixed and types[name] != ["bool", "u64"]:
+            raise ValueError("invalid input types")
         prefixes[name] = prefix
 
     def payload(name, **args):
         if args.keys() != set(fields[name]):
             raise ValueError("argument mismatch")
-        return prefixes[name] + b"".join(pack("<Q", args[k]) for k in fields[name])
+        data = bytearray(prefixes[name])
+        for key, ty in zip(fields[name], types[name], strict=True):
+            if type(args[key]) is not (bool if ty == "bool" else int):
+                raise TypeError(f"expected {ty} for {key}")
+            data.extend(pack("<B" if ty == "bool" else "<Q", args[key]))
+        return bytes(data)
 
     return code, payload
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--example", choices=("inventory", "counter"), default="counter")
+    parser.add_argument("--example", choices=("inventory", "counter", "limit"), default="counter")
     args = parser.parse_args()
     code, payload = load_example(args.example)
     h = digest(code)
@@ -124,8 +138,8 @@ def main():
     wait(matches_code)
     rpc("submitPreimage", sid, encode(code))
     wait(lambda b: rpc("servicePreimage", b, sid, encode(h)) == encode(code))
-    if args.example == "inventory":
-        inventory(sid, h, matches_code, payload)
+    if args.example != "counter":
+        check_steps(args.example, sid, h, matches_code, payload)
         return
     for delta, total in [(3, 3), (5, 8)]:
         submit(sid, payload("increment", delta=delta), h)
@@ -134,12 +148,12 @@ def main():
         print("counter", total, flush=True)
 
 
-def inventory(sid, code_hash, matches_code, payload):
+def check_steps(example, sid, code_hash, matches_code, payload):
     def totals(block):
         def read(key):
             raw = rpc("serviceValue", block, sid, encode(key))
-            return None if raw is None else int.from_bytes(decode(raw), "little")
-        return read(b"stock/v1"), read(b"sales/v1")
+            return None if raw is None else unpack("<Q", decode(raw))[0]
+        return tuple(read(k) for k in keys)
 
     def last_accumulation(block):
         # GP 0.8.1 version-0 service account ends in creation, last accumulation, parent.
@@ -148,19 +162,29 @@ def inventory(sid, code_hash, matches_code, payload):
             raise ValueError("unknown account layout")
         return int.from_bytes(account[-8:-4], "little")
 
-    for name, values, expected in [
+    keys = (b"stock/v1", b"sales/v1")
+    steps = [
         ("receive", {"units": 4, "boxes": 3}, (12, None)),
         ("sell", {"amount": 5}, (7, 5)),
         ("sell", {"amount": 8}, (7, 5)),
         ("sell", {"amount": 2}, (5, 7)),
-    ]:
+    ]
+    if example == "limit":
+        keys = (b"used/v1", b"denied/v1")
+        steps = [
+            ("reserve", {"enabled": True, "amount": 6}, (6, 0)),
+            ("reserve", {"enabled": False, "amount": 1}, (6, 1)),
+            ("reserve", {"enabled": True, "amount": 5}, (6, 1)),
+            ("reserve", {"enabled": True, "amount": 4}, (10, 0)),
+        ]
+    for name, values, expected in steps:
         previous = last_accumulation(rpc("finalizedBlock")["header_hash"])
         submit(sid, payload(name, **values), code_hash)
         block = wait(lambda b: matches_code(b) and last_accumulation(b) > previous and b)
         actual = totals(block)
         print(name, values, "accumulated", last_accumulation(block), actual, flush=True)
         if actual != expected:
-            raise ValueError("unexpected inventory totals", expected, actual)
+            raise ValueError("unexpected scalar values", expected, actual)
 
 
 if __name__ == "__main__":
