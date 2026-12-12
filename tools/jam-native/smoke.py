@@ -60,10 +60,17 @@ def load_example(example):
     dist = Path(__file__).parent / "dist"
     code = (dist / "jam-native-service.jam").read_bytes()
     abi = json.loads((dist / "native.abi.json").read_text())
-    if example == "accounts":
+    if example in ("accounts", "wallet"):
         if (abi["format"] != "jamscript-native-map-v1" or abi["queries"] != {"getAccount": "accounts"}
                 or abi["codeHash"] != "0x" + digest(code).hex()):
             raise ValueError("expected matching accounts example")
+        if any(a["auth"] != ("ed25519-v1" if example == "wallet" else "public") for a in abi["actions"]):
+            raise ValueError("wrong authentication profile")
+        if example == "wallet":
+            # Load signing dependencies and validate the fixture before creating a service.
+            from wallet_smoke import wallet_steps
+            wallet_steps(rpc, abi, 0)
+            return code, lambda sid: wallet_steps(rpc, abi, sid)
         return code, lambda name, **args: encode_action(abi, name, **args)
     mixed = example == "limit"
     version, encoding = (2, "packed-le") if mixed else (1, "u64-le")
@@ -109,7 +116,7 @@ def load_example(example):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--example", choices=("inventory", "counter", "limit", "accounts"), default="counter")
+    parser.add_argument("--example", choices=("inventory", "counter", "limit", "accounts", "wallet"), default="counter")
     args = parser.parse_args()
     code, payload = load_example(args.example)
     h = digest(code)
@@ -172,7 +179,12 @@ def check_steps(example, sid, code_hash, matches_code, payload, *, start=0):
             ("reserve", {"enabled": True, "amount": 5}, (6, 1)),
             ("reserve", {"enabled": True, "amount": 4}, (10, 0)),
         ]
-    if example == "accounts":
+    if example == "wallet":
+        snapshot, steps = payload(sid)
+        initial = steps[start - 1][2] if start else ([None, None], [0, 0])
+        if snapshot(rpc("finalizedBlock")["header_hash"]) != initial:
+            raise ValueError("unexpected wallet state")
+    elif example == "accounts":
         abi = json.loads((Path(__file__).parent / "dist/native.abi.json").read_text())
         a, b = bytes([1])*32, bytes([2])*32
         def snapshot(block):
@@ -194,7 +206,8 @@ def check_steps(example, sid, code_hash, matches_code, payload, *, start=0):
         snapshot = totals
     for name, values, expected in steps[start:]:
         previous = last_accumulation(rpc("finalizedBlock")["header_hash"])
-        wp, anchor = submit(sid, payload(name, **values), code_hash, with_anchor=True)
+        packet = values["packet"] if example == "wallet" else payload(name, **values)
+        wp, anchor = submit(sid, packet, code_hash, with_anchor=True)
         def outcome(b):
             if not matches_code(b):
                 raise ValueError("service code changed")
@@ -206,7 +219,8 @@ def check_steps(example, sid, code_hash, matches_code, payload, *, start=0):
             return None
         block = wait(outcome)
         actual = snapshot(block)
-        print(name, {k: v.hex() if isinstance(v, bytes) else v for k, v in values.items()}, "accumulated", last_accumulation(block), actual, flush=True)
+        fields = {k: v.hex() if isinstance(v, bytes) else v for k, v in values.items() if k != "packet"}
+        print(name, fields, "accumulated", last_accumulation(block), actual, flush=True)
         if actual != expected:
             raise ValueError("unexpected state", expected, actual)
 

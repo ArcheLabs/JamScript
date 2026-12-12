@@ -20,13 +20,13 @@ and `state.set(value)`. Shadowing and mutable locals are rejected.
 - Use `true`, `false`, `!`, short-circuit `&&` and `||` for booleans.
   Strict equality and inequality require matching operand types.
 - Conditions must be bool. Only the selected branch runs. No implicit type
-  conversions or wallet authorization are supported.
+  conversions are supported.
 
 Refine checks the selector and payload length. Accumulate processes successful
 outputs in order. It stages the final value of each written key before any
 storage write for that item. Arithmetic overflow, underflow and division or
 remainder by zero skip that item without an application rejection receipt.
-This does not provide wallet authorization, replay protection or asset safety.
+Public actions have no wallet authorization or replay protection.
 
 ## Experimental wire format
 
@@ -47,7 +47,7 @@ format. Serialize fields in ABI order without padding.
 
 ## Build on Linux x86-64
 
-From the repository root with the pinned Rust nightly and rust-src installed:
+Install Python cryptography >= 40 for wallet tests. From the repository root with the pinned Rust nightly and rust-src installed:
 
 ```sh
 cargo install cargo-jam-build --version 0.2.0 --locked
@@ -146,3 +146,39 @@ The client checks the ABI code hash against the service and reads all keys
 at one finalized block. Missing records return null. Expect balances 75 and
 25 with change counts 3 and 2. Preserve the matching ABI with the blob and
 pass it via --abi if another build has replaced dist.
+
+## Signed wallet maps
+
+The [wallet example](../../examples/jam-native-wallet/service.ts) uses
+`wallet()` on every action. The first input must be `from: address`, the
+32-byte Ed25519 verification key. Use this authenticated address for the debit.
+The compiler cannot infer which state entries an application should protect.
+Each signer can issue unlimited test units to itself. The two smoke keys are
+public test fixtures and must never receive real assets.
+
+Choose a fresh public signing domain per network and service version. Save
+the domain with the ABI for reproducible builds. Reusing the same domain
+and service ID across networks permits cross-network replay. Public services
+must omit JAM_SIGNING_DOMAIN. Mixed public and wallet actions are rejected.
+
+```sh
+JAM_SIGNING_DOMAIN=$(openssl rand -hex 32) scripts/build-jam-native.sh examples/jam-native-wallet/service.ts
+cargo test --locked --manifest-path tools/jam-native/Cargo.toml --test auth
+pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
+nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example wallet
+```
+
+The ABI marks signed actions as `ed25519-v1`. Sign the concatenation of
+ASCII `JAMSCRIPT_NATIVE_ED25519_V1`, the 32 domain bytes, the service ID
+(u32 LE), nonce (u64 LE), and the ordinary encoded action including its
+selector when present. Submit the 64 signature bytes followed by nonce and
+action. Use native_client.sign_action with a trusted deployment ABI.
+The domain is a build parameter and is not inferred from the chain.
+
+Refine verifies the signature strictly and emits an empty output on failure.
+Accumulate checks the next nonce in execution order. The key is a zero byte,
+ASCII `nonce/v1` and the signer bytes. Missing means zero. An invalid signature,
+unexpected nonce or arithmetic failure consumes no nonce. An authenticated
+action that returns normally consumes one even when its business condition
+skips all writes. There is no per-action rejection receipt. Query the same
+finalized block for both records and next nonces with query.py --nonces.

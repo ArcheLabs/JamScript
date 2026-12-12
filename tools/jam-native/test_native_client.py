@@ -59,3 +59,39 @@ class MapAbiTest(unittest.TestCase):
         self.layout["prefix"][0] = 2
         with self.assertRaises(ValueError):
             query_at(None, self.abi, 7, "final", "get", [self.a])
+
+
+class WalletTest(unittest.TestCase):
+    def setUp(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.key = Ed25519PrivateKey.generate()
+        self.owner = self.key.public_key().public_bytes_raw()
+        self.abi = {"domain": list(range(32)), "codeHash": "01"*32, "actions": [
+            dict(auth="ed25519-v1", fields=["from"], types=["address"], name="claim", selector=None)
+        ]}
+
+    def test_wallet_encoding(self):
+        from native_client import sign_action
+        packet = sign_action(self.abi, 8, self.key, 9, "claim", **{"from": self.owner})
+        body = pack("<Q", 9) + self.owner
+        self.assertEqual(packet[64:], body)
+        self.key.public_key().verify(packet[:64], b"JAMSCRIPT_NATIVE_ED25519_V1" +
+                                     bytes(range(32)) + pack("<I", 8) + body)
+        with self.assertRaises(ValueError):
+            sign_action(self.abi, 8, self.key, 9, "claim", **{"from": bytes(32)})
+        with self.assertRaises(ValueError):
+            encode_action(self.abi, "claim", **{"from": self.owner})
+
+    def test_nonce(self):
+        from native_client import nonce_at
+        def read(method, block, sid, *args):
+            self.assertEqual((block, sid), ("final", 8))
+            if method == "serviceData":
+                return base64.b64encode(bytes(1) + bytes([1])*32)
+            self.assertEqual(base64.b64decode(args[0]), b"\0nonce/v1"+self.owner)
+            return raw
+        for raw, expected in [(None, 0), (base64.b64encode(pack("<Q", 11)), 11)]:
+            self.assertEqual(nonce_at(read, self.abi, 8, "final", self.owner), expected)
+        raw = "AA=="
+        with self.assertRaises(ValueError):
+            nonce_at(read, self.abi, 8, "final", self.owner)

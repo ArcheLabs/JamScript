@@ -353,3 +353,24 @@ fn mixed_storage_and_fixed_record_fields() {
     "#,
     )
 }
+
+#[test]
+fn wallet_requires_explicit_domain_and_unambiguous_sender() {
+    use jamscript_target_native::compile_with_domain;
+    let src = include_str!("../../../examples/jam-native-wallet/service.ts");
+    let build = |source: &str| compile_with_domain(source, Some([9; 32]));
+    assert!(compile(src).is_err());
+    assert!(build(COUNTER).is_err());
+    assert!(build(&src.replace("from", "owner")).is_err());
+    assert!(
+        build(&src.replace("from: address, to: address", "to: address, from: address")).is_err()
+    );
+    assert!(build(
+        &src.replace("action, wallet", "action, publicAction, wallet")
+            .replacen("wallet()", "publicAction()", 1)
+    )
+    .is_err());
+    let program = build(src).unwrap();
+    assert_eq!(program.abi["actions"][0]["auth"], "ed25519-v1");
+    assert_eq!(program.abi["domain"][0], 9);
+}

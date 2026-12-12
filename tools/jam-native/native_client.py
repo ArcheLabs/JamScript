@@ -34,12 +34,25 @@ def encode_field(ty, value):
 
 
 def encode_action(abi, name, **args):
+    return _encode(abi, name, "public", args)
+
+
+def sign_action(abi, sid, key, nonce, name, **args):
+    if args.get("from") != key.public_key().public_bytes_raw():
+        raise ValueError("signer mismatch")
+    body = encode_field("u64", nonce) + _encode(abi, name, "ed25519-v1", args)
+    domain = address(bytes(abi["domain"]))
+    message = b"JAMSCRIPT_NATIVE_ED25519_V1" + domain + pack("<I", sid) + body
+    return key.sign(message) + body
+
+
+def _encode(abi, name, auth, args):
     actions = abi["actions"]
     action, = [a for a in actions if a["name"] == name]
     names = action["fields"]
     types = action["types"]
-    if len(names) != len(args) or args.keys() != set(names) or action["auth"] != "public":
-        raise ValueError("invalid public action arguments")
+    if len(names) != len(args) or args.keys() != set(names) or action["auth"] != auth:
+        raise ValueError("invalid action arguments")
     selector = hashlib.blake2b(b"jamscript/action/v1:" + name.encode(), digest_size=32).digest()[:8]
     prefix = selector if len(actions) > 1 else b""
     if action["selector"] != ("0x" + prefix.hex() if prefix else None):
@@ -88,11 +101,7 @@ def query_at(rpc, abi, sid, block, name, keys):
         if keys or layout not in ("u64", "bool"):
             raise ValueError("scalar query expects no address")
         storage_keys = [schema]
-    account = rpc("serviceData", block, sid)
-    expected = bytes.fromhex(abi["codeHash"].removeprefix("0x"))
-    if (len(expected) != 32 or not account
-            or base64.b64decode(account, validate=True)[:33] != bytes(1) + expected):
-        raise ValueError("service code mismatch")
+    _check_code(rpc, abi, sid, block)
     result = []
     for key in storage_keys:
         encoded = base64.b64encode(key).decode()
@@ -109,3 +118,24 @@ def query_at(rpc, abi, sid, block, name, keys):
                 raise ValueError("invalid stored scalar")
             result.append(bool(word) if layout == "bool" else word)
     return result
+
+
+def _check_code(rpc, abi, sid, block):
+    account = rpc("serviceData", block, sid)
+    expected = bytes.fromhex(abi["codeHash"].removeprefix("0x"))
+    if (len(expected) != 32 or not account
+            or base64.b64decode(account, validate=True)[:33] != bytes(1) + expected):
+        raise ValueError("service code mismatch")
+
+
+def nonce_at(rpc, abi, sid, block, owner):
+    """Return the next nonce at a caller-selected finalized header."""
+    if not abi["actions"] or any(a["auth"] != "ed25519-v1" for a in abi["actions"]):
+        raise ValueError("expected signed actions")
+    _check_code(rpc, abi, sid, block)
+    key = base64.b64encode(b"\0nonce/v1" + address(owner)).decode()
+    raw = rpc("serviceValue", block, sid, key)
+    value = bytes(8) if raw is None else base64.b64decode(raw, validate=True)
+    if len(value) != 8:
+        raise ValueError("invalid nonce")
+    return int.from_bytes(value, "little")

@@ -150,3 +150,42 @@ d511ef2ec7910aafd9ed32c945cbff16e0415d40478b2a27c3f0a7df59d9c3f6 8mXyfs+5xNK0TPg
 独立 query.py 在 10224909 再次读到 75 / 25 和 3 / 2。
 四个示例均重新构建并加载成功，解析器 11 项、原生目标 13 项、Python 客户端
 5 项通过。该网络已关闭。示例使用公开操作，尚无签名和防重放保护。
+
+## 2026-12-12 上海时间 · Ed25519 钱包
+
+Jamixir 0.8.1 六节点临时网络，容器 CPU 配额 1.8。服务 3118900138
+在 slot 10224945 创建，10224955 确认代码。Bootstrap 工作包为
+`822fc67c4aca85b308ecaee20a1d24fe80e046725a2b5fed14d80e9b75945570`。
+PVM 文件 37487 字节，BLAKE2b-256 为
+`251b3e52c8ff0c8558df4a4cce198d5fca311530104543104e405f114afec57d`。
+本次公开签名域为
+`a510287b2064fb27cb5ce01eff25a5c814fd5dc029933526f512d527f2bc7992`。
+按 README 的 wallet 命令复现，重建相同文件时指定上述域，新部署另选新域。
+
+首次运行在代码确认后加载客户端时遇到 ImportError，进程尚未提交钱包操作。
+重新加载模块后核对同一服务的代码原像和两个空账户，继续执行 check_steps。
+已将钱包依赖检查移至部署前。下表的 nonce 是下一笔可用值。
+
+| 操作 | 累积 slot | A / B 余额 | A / B nonce |
+| --- | --- | --- | --- |
+| A 签名发行 100 | 10224960 | 100 / 未创建 | 1 / 0 |
+| B 冒签 A 的转账 | 10224964 | 100 / 未创建 | 1 / 0 |
+| 签名后将 30 改为 31 | 10224968 | 100 / 未创建 | 1 / 0 |
+| A 向 B 转 30 | 10224972 | 70 / 30 | 2 / 0 |
+| 重放同一签名包 | 10224977 | 70 / 30 | 2 / 0 |
+| B 向 A 转 5 | 10224981 | 75 / 25 | 2 / 1 |
+
+依次列出工作包哈希和最终区块头哈希（Base64）。
+
+```text
+2952d14920c9bd14d53be05c360b7d0dabd2981aa5d27add2b1f5da8c486f3c2 GO1jVHgEwqtBcdDy2LYK6nc7XxQFloVq7c5palDB3fo=
+2c3cfe8945bac58a71335d85797d21ecc7bcfb3ae8c4ff8c140f18aff0332294 5KvBh7uwP50dHu5vsVb+/kXdpqR5LW0rwDm3G0SNl0U=
+f785e2eb32d392d5e8b3b5e9d31add5dc051b368c2651fb180db3173edf6f34c sRlydbr7Q7i7mjr5v2IGwha2A67h40e4rS9dgaIw2do=
+d0b07796c6bb9f8187be05bd9a90c813afc7938a4d9d197ad75cdf985130f654 DST9IH1d2fpSzaVkPWhKoaQ7rMjVbZFb3z2wW0kWWEM=
+68578eeb6e268f629acc25de6f20fbe16e58c15b03ac3f946dabce3e2e8a160b uKwbMhfOoBqpna+N8ZCWsNOZMmbCP2/eISZN2FzzVj8=
+0016296b6e78cf7ab9b3bf1adb89a6a952f2455c86223fa72e65d19d91a482c6 FUpmNMMvWzmVQp+wWtGtRHWSU/CxDH8ELFlIbZgYukQ=
+```
+
+独立 query.py --nonces 在 10224981 复核余额与 nonce，记录变更次数为 3 / 2。
+负例以工作包 Ready、累积推进和状态未变为依据，无应用层错误回执。
+五个示例重新构建成功，钱包代码与 ABI 逐字节一致。临时网络已关闭。

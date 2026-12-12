@@ -68,7 +68,8 @@ fn value<'a>(props: &BTreeMap<&str, &'a Prop>, key: &str) -> Result<&'a Expr> {
     }
 }
 
-const RESERVED: [&str; 11] = [
+const RESERVED: [&str; 12] = [
+    "wallet",
     "record",
     "stateMap",
     "address",
@@ -176,11 +177,12 @@ fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
             let (auth, params) = call(value(&props, "auth")?)?;
             if ident(func)? != "action"
                 || props.len() != 3
-                || ident(auth)? != "publicAction"
+                || !matches!(ident(auth)?, "publicAction" | "wallet")
                 || !params.is_empty()
             {
-                return Err("expected publicAction()".into());
+                return Err("expected publicAction() or wallet()".into());
             }
+            types.insert(ident(auth)?);
             let fields = properties(value(&props, "input")?)?;
             for k in fields.keys() {
                 let ty = ident(value(&fields, k)?)?;
@@ -210,11 +212,12 @@ fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
             );
         }
     }
-    types.extend(["action", "publicAction"]);
+    types.insert("action");
     if !types.is_subset(&imports)
         || !imports.is_subset(&BTreeSet::from([
             "action",
             "publicAction",
+            "wallet",
             "state",
             "u64",
             "bool",
@@ -509,12 +512,20 @@ pub struct Program {
 }
 
 pub fn compile(source: &str) -> Result<Program> {
+    compile_with_domain(source, None)
+}
+
+pub fn compile_with_domain(source: &str, domain: Option<[u8; 32]>) -> Result<Program> {
     let (ir, ast) = jamscript_parser::parse_service_v03_with_module(source, "native", "0.1.0", &[])
         .map_err(|e| e.to_string())?;
     let mut blocks = bodies(&ast)?;
     let mut storage = BTreeMap::new();
     let mut storage_types = BTreeMap::new();
     let mapped = ir.states.iter().any(|s| s.kind == StateKind::Map);
+    let signed = ir.actions.iter().any(|a| a.auth == AuthKind::Wallet);
+    if signed != domain.is_some() || (signed && !mapped) {
+        return Err("wallet maps require a signing domain, public services must omit it".into());
+    }
     let mut layouts = BTreeMap::new();
     let mut schemas = BTreeSet::new();
     for s in &ir.states {
@@ -525,6 +536,9 @@ pub fn compile(source: &str) -> Result<Program> {
         if s.kind == StateKind::Map {
             layouts.insert(&s.name, maps::layout(s)?);
         } else {
+            if signed && s.schema.starts_with('\0') {
+                return Err("reserved nonce namespace".into());
+            }
             if mapped
                 && s.schema.as_bytes().first()
                     == Some(&service_runtime_core::APPLICATION_KEY_CLASS_V1)
@@ -560,7 +574,16 @@ pub fn compile(source: &str) -> Result<Program> {
     }
     for (i, a) in ir.actions.iter().enumerate() {
         let selector = action_selector(&a.name);
-        if a.auth != AuthKind::Public || !selectors.insert(selector) {
+        if signed
+            && (a.auth != AuthKind::Wallet
+                || !a
+                    .input
+                    .first()
+                    .is_some_and(|f| f.name == "from" && f.ty == TypeIr::Address))
+        {
+            return Err("all wallet actions require from: address as their first field".into());
+        }
+        if (!signed && a.auth != AuthKind::Public) || !selectors.insert(selector) {
             return Err("invalid public action or selector collision".into());
         }
         let offset = if multi { 8 } else { 0 };
@@ -595,7 +618,7 @@ pub fn compile(source: &str) -> Result<Program> {
         apply.push_str(&format!("{i}=>{{\n{body}}},\n"));
         let mut info = serde_json::json!({
             "name": a.name,
-            "auth": "public",
+            "auth": if signed {"ed25519-v1"} else {"public"},
             "selector": multi.then(|| jamscript_ir::selector_hex(selector)),
             "fields": a.input.iter().map(|f| &f.name).collect::<Vec<_>>(),
         });
@@ -629,6 +652,12 @@ pub fn compile(source: &str) -> Result<Program> {
         apply.push_str("Some(())}\n");
         apply.push_str(include_str!("scalar_runtime.inc"));
     }
+    if let Some(d) = domain {
+        abi["domain"] = serde_json::json!(d);
+    }
+    apply.push_str(&format!(
+        "const SIGNING_DOMAIN:Option<[u8;32]>={domain:?};\n"
+    ));
     Ok(Program {
         rust: decode + "None}\n" + apply.as_str(),
         abi,

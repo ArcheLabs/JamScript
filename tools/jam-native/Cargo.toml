@@ -15,6 +15,7 @@ type = "service"
 jam-pvm-common = { version = "=0.2.0", default-features = false, features = ["service"] }
 jam-types = { version = "=0.2.0", default-features = false }
 polkavm-derive = "=0.38.0"
+ed25519-dalek = { version = "=2.2.0", default-features = false }
 
 [profile.production]
 inherits = "release"
