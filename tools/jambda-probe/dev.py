@@ -269,7 +269,7 @@ def run(args, configure=None):
         if not engine.is_file() or not os.access(engine, os.X_OK):
             raise ValueError("missing executable --engine")
         node = Node(db, engine.resolve(), code, sid, abi)
-        app = application(node, args.port, service_handler=node.service)
+        app = application(node, args.port, origin=getattr(args, "origin", None), service_handler=node.service)
         app.router.add_get("/v1/health", node.health)
         if configure:
             configure(app, node)
