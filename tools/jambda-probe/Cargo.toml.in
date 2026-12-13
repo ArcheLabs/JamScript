@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "jamscript-devnode-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "probe"
+path = "main.rs"
+
+[dependencies]
+jambda-refine = { path = "jambda/crates/refine" }
+jambda-accumulate = { path = "jambda/crates/accumulate" }
+jambda-state-backend = { path = "jambda/crates/state-backend" }
+jambda-mem-db = { path = "jambda/infra/mem_db" }
+jp-core-primitives = { path = "jambda/crates/core-primitives" }
+jp-vm-interp = { path = "jambda/vm/interp" }
+jp-vm-engine = { path = "jambda/vm/engine" }
+hex = "0.4"
+jp-vm-primitives = { path = "jambda/vm/primitives", default-features = false }
+jp-vm-predecode = { path = "jambda/vm/predecode", default-features = false }
