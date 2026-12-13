@@ -388,3 +388,23 @@ nonce and accumulatedSlot. The finalizedHeader then identifies the read
 snapshot. Transport details like the original work package hash and
 intermediate events still require the gateway's live cache or saved logs.
 An absent receipt alone does not establish that resubmission is safe.
+
+### Persistent local development
+
+For a new isolated deployment set JAMIXIR_HOME to an absolute private
+directory with an empty db/ subdirectory. The launcher creates runtime/
+once and starts the detached locus-jam-dev container with restart policy
+unless-stopped. Use docker start on subsequent boots. The pinned 0.8.1
+tiny release defaults to storage_persist=false. The persistent profile
+changes this setting after archive verification and assigns a different
+HOME under /state to each validator. Passing --db here makes the SQL file
+and the RocksDB directory collide. Both stores must survive a restart.
+The six bundled validator identities are public test fixtures. Keep
+network mode none. Do not expose the node RPC or reuse these identities.
+
+Stop the container before copying db/ consistently. Keep runtime/, spec,
+the deployment receipt, issuer material and artifacts with the backup.
+Verify the previous finalized header and state root, finalized service
+code and receipts after restarting. A fresh genesis alone cannot prove
+continuity. Logs rotate at three files of 10 MiB. Monitor disk use and
+stop writes if finality stalls.
