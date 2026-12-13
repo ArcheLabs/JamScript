@@ -388,3 +388,18 @@ fn dual_profile_is_explicit_and_signed_only() {
         .iter()
         .all(|a| a["auth"] == "dual-v1"));
 }
+
+#[test]
+fn address_literals_are_exactly_32_bytes() {
+    let source = include_str!("../../../examples/jam-native-accounts/service.ts");
+    let with = |hex: &str| {
+        source.replace(
+            "input.from !== input.to",
+            &format!("input.from !== \"{hex}\""),
+        )
+    };
+    assert!(compile(&with(&format!("0x{}", "ab".repeat(32)))).is_ok());
+    for invalid in ["0x01", "not an address", &format!("0x{}", "zz".repeat(32))] {
+        assert!(compile(&with(invalid)).is_err());
+    }
+}

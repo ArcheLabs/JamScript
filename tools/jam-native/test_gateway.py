@@ -80,3 +80,37 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             status = await self.client.get("/v1/transactions/" + key)
             self.assertEqual((await status.json())["state"], "rejected")
             submit.assert_not_called()
+
+    async def test_gateway_recovers_noop_receipt(self):
+        import base64
+        self.abi["receiptFormat"] = "packet-v1"
+        self.gateway.head = lambda: dict(header_hash="final")
+        raw = self.owner + (3).to_bytes(8, "little") + (42).to_bytes(4, "little") + bytes(1)
+        key = "ab"*32
+        def read(method, header, service, *args):
+            self.assertEqual((header,service), ("final",8))
+            if method == "serviceData":
+                return base64.b64encode(bytes(33))
+            self.assertEqual(base64.b64decode(args[0]), b"\0receipt/v1"+bytes.fromhex(key))
+            return base64.b64encode(raw)
+        with patch("protocol.rpc", side_effect=read):
+            resp = await self.client.get("/v1/transactions/" + key)
+            data = await resp.json()
+            self.assertEqual(data["id"], key)
+            self.assertEqual(data["accumulatedSlot"],42)
+            self.assertEqual(data["nonce"],"3")
+            self.assertFalse(data["wroteState"])
+            raw = raw[:-1] + bytes([2])
+            self.assertEqual((await self.client.get("/v1/transactions/" + key)).status, 400)
+
+    async def test_persistent_receipt_and_submission_have_one_state(self):
+        self.gateway.head = lambda: dict(header_hash="final")
+        receipt = dict(id="ab"*32, state="finalized", wroteState=True)
+        with patch("gateway.last_accumulation", return_value=3), patch("gateway.nonce_at", return_value=0), \
+                patch("gateway.submit_call", return_value=receipt) as submit:
+            result = self.gateway.relay(("issue", b"packet", self.owner, 0), lambda _: None)
+            self.assertEqual(result, receipt)
+            submit.assert_called_once()
+        with patch("gateway.receipt_at", return_value=receipt), patch("gateway.submit_call") as submit:
+            self.assertEqual(self.gateway.relay(("issue", b"packet", self.owner, 0), lambda _: None), receipt)
+            submit.assert_not_called()

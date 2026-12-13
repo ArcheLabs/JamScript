@@ -13,16 +13,23 @@ cd "$guest"
 mv "$stage/program.rs" src/program.rs
 features=()
 if [[ ${JAM_WALLET_PROFILE:-} == dual-v1 ]]; then features+=(--features dual); fi
+if [[ ${JAM_NATIVE_RECEIPTS:-} == 1 ]]; then
+  [[ ${JAM_WALLET_PROFILE:-} == dual-v1 ]] || exit 1
+  features=(--features receipts)
+fi
 cargo jam-build --profile production --out-dir "$stage" -- --locked "${features[@]}"
 python3 - "$stage" <<'PY'
 from pathlib import Path
 import hashlib
 import json
+import os
 import sys
 
 stage = Path(sys.argv[1])
 code = (stage / "jam-native-service.jam").read_bytes()
 abi = json.loads((stage / "abi.json").read_text())
+if os.environ.get("JAM_NATIVE_RECEIPTS") == "1":
+    abi["receiptFormat"] = "packet-v1"
 abi["codeHash"] = "0x" + hashlib.blake2b(code, digest_size=32).hexdigest()
 (stage / "native.abi.json").write_text(json.dumps(abi, indent=2) + "\n")
 PY

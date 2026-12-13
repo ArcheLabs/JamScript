@@ -19,6 +19,7 @@ ed25519-dalek = { version = "=2.2.0", default-features = false }
 jamscript-crypto = { path = "../../crates/jamscript-crypto", default-features = false, optional = true }
 
 [features]
+receipts = ["dual"]
 dual = ["dep:jamscript-crypto"]
 
 [[example]]

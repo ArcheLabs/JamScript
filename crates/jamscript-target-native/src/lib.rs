@@ -317,6 +317,19 @@ impl Body<'_> {
                 .get(id.sym.as_ref())
                 .cloned()
                 .ok_or_else(|| format!("unknown local {}", id.sym)),
+            Expr::Lit(Lit::Str(s)) => {
+                let text = s.value.as_str();
+                let hex = text.strip_prefix("0x").ok_or("expected hex address")?;
+                if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("expected 32-byte address literal".into());
+                }
+                let mut address = [0u8; 32];
+                for (i, b) in address.iter_mut().enumerate() {
+                    *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+                        .map_err(|_| "invalid hex")?;
+                }
+                Ok(Value(Address, format!("{address:?}")))
+            }
             Expr::Lit(Lit::Bool(b)) => Ok(Value(Bool, b.value.to_string())),
             Expr::Lit(Lit::BigInt(n)) => n
                 .value

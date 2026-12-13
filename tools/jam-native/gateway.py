@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from native_client import _check_code, inspect_packet, nonce_at, query_at, rpc
-from protocol import digest, last_accumulation, submit_call
+from protocol import digest, last_accumulation, receipt_at, submit_call
 
 TERMINAL = {"finalized", "unknown", "rejected"}
 
@@ -81,13 +81,16 @@ class Gateway:
     def relay(self, call, publish):
         name, packet, owner, nonce = call
         h = self.head()["header_hash"]
+        cached = receipt_at(self.sid, self.abi, h, digest(packet))
+        if cached:
+            return cached
         previous = last_accumulation(self.sid, h)
         if nonce == 2**64 - 1 or nonce_at(rpc, self.abi, self.sid, h, owner) != nonce:
             return dict(state="rejected", reason="nonce mismatch or exhausted")
         result = submit_call(self.sid, self.abi, self.code, name, packet, previous,
                              "0x"+owner.hex(), owner, nonce,
                              lambda wp, anchor: publish(dict(state="submitted", workPackage=wp, anchor=anchor)))
-        return dict(state="finalized", **result)
+        return {**result, "state": "finalized"}
 
     async def run(self, call, publish):
         loop = asyncio.get_running_loop()
@@ -121,7 +124,13 @@ class Gateway:
         return web.json_response(self.jobs[key][0][-1], status=202)
 
     async def status(self, request):
-        job = self.jobs.get(request.match_info["id"])
+        key = request.match_info["id"]
+        job = self.jobs.get(key)
+        if (not job or job[0][-1]["state"] == "unknown") and self.abi.get("receiptFormat") == "packet-v1" and re.fullmatch(r"[0-9a-f]{64}", key):
+            head = await asyncio.to_thread(self.head)
+            found = await asyncio.to_thread(receipt_at, self.sid, self.abi, head["header_hash"], bytes.fromhex(key))
+            if found:
+                job = [found], asyncio.Event()
         if not job:
             raise web.HTTPNotFound()
         events, changed = job

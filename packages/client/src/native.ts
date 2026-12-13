@@ -68,6 +68,9 @@ export interface NativeStatus {
   workPackage?: string;
   finalizedHeader?: string;
   accumulatedSlot?: number;
+  signer?: string;
+  nonce?: string;
+  wroteState?: boolean;
   nextNonce?: string;
   reason?: string;
 }

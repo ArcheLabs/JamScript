@@ -93,6 +93,25 @@ def last_accumulation(sid, block):
     return int.from_bytes(account[-8:-4], "little")
 
 
+def receipt_at(sid, abi, header, packet_id):
+    if abi.get("receiptFormat") != "packet-v1":
+        return None
+    if len(packet_id) != 32:
+        raise ValueError("invalid packet ID")
+    _check_code(rpc, abi, sid, header)
+    raw = rpc("serviceValue", header, sid, encode(b"\0receipt/v1" + packet_id))
+    if raw is None:
+        return None
+    value = base64.b64decode(raw, validate=True)
+    if len(value) != 45 or value[44] > 1:
+        raise ValueError("malformed native receipt")
+    nonce = int.from_bytes(value[32:40], "little")
+    return dict(id=packet_id.hex(), state="finalized", service=sid, codeHash=abi["codeHash"],
+                finalizedHeader=header, accumulatedSlot=int.from_bytes(value[40:44], "little"),
+                signer="0x"+value[:32].hex(), nonce=str(nonce), nextNonce=str(nonce+1),
+                wroteState=bool(value[44]))
+
+
 def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, submitted=None):
     wp, anchor = submit(sid, packet, digest(code), with_anchor=True)
 
@@ -111,6 +130,11 @@ def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, s
             return None
         result = dict(service=sid, action=name, codeHash=abi["codeHash"], workPackage=wp.hex(),
                       finalizedHeader=header, accumulatedSlot=slot, payloadBytes=len(packet))
+        if abi.get("receiptFormat") == "packet-v1":
+            receipt = receipt_at(sid, abi, header, digest(packet))
+            if not receipt or receipt["signer"] != owner or receipt["nonce"] != str(nonce):
+                raise ValueError("no matching finalized receipt")
+            result.update(receipt)
         if owner:
             next_nonce = nonce_at(rpc, abi, sid, header, address)
             if next_nonce != nonce + 1:

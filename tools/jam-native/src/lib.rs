@@ -52,6 +52,8 @@ impl Service for NativeService {
             };
             let used = before - jam_pvm_common::refine::gas();
             let mut result = used.to_le_bytes().to_vec();
+            #[cfg(feature = "receipts")]
+            result.extend_from_slice(&jamscript_crypto::blake2_256(&payload.0));
             result.extend_from_slice(body);
             return result.into();
         }
@@ -62,14 +64,23 @@ impl Service for NativeService {
             .into()
     }
 
-    fn accumulate(_: Slot, _: ServiceId, _: usize) -> Option<Hash> {
+    fn accumulate(_slot: Slot, _: ServiceId, _: usize) -> Option<Hash> {
         for item in accumulate_items() {
             let AccumulateItem::WorkItem(w) = item else {
                 continue;
             };
             let Ok(output) = w.result else { continue };
+            #[cfg(feature = "receipts")]
+            let Some((meter, tail)) = output.0.split_at_checked(8) else {
+                continue;
+            };
+            #[cfg(feature = "receipts")]
+            let Some((packet_id, body)) = tail.split_at_checked(32) else {
+                continue;
+            };
             // Refine authenticates the body. Only accumulation sees ordered nonce updates.
             let (call, update) = if SIGNING_DOMAIN.is_some() {
+                #[cfg(not(feature = "receipts"))]
                 let (meter, body) = if DUAL {
                     let Some(pair) = output.0.split_at_checked(8) else {
                         continue;
@@ -90,10 +101,16 @@ impl Service for NativeService {
             } else {
                 (&output.0[..], None)
             };
+            #[cfg(feature = "receipts")]
+            let mut wrote = false;
             if apply_bytes(
                 call,
                 |key| get_storage(key),
                 |key, value| {
+                    #[cfg(feature = "receipts")]
+                    {
+                        wrote = true;
+                    }
                     set_storage(key, value).expect("storage write failed");
                 },
             )
@@ -101,6 +118,16 @@ impl Service for NativeService {
             {
                 if let Some((key, next, meter)) = update {
                     set_storage(&key, &next).expect("nonce write failed");
+                    #[cfg(feature = "receipts")]
+                    {
+                        let mut receipt_key = b"\0receipt/v1".to_vec();
+                        receipt_key.extend_from_slice(packet_id);
+                        let mut value = signer(call).expect("validated signer").to_vec();
+                        value.extend_from_slice(&body[..8]);
+                        value.extend_from_slice(&_slot.to_le_bytes());
+                        value.push(u8::from(wrote));
+                        set_storage(&receipt_key, &value).expect("receipt write failed");
+                    }
                     if DUAL {
                         set_storage(b"\0last-auth-gas/v1", meter).expect("meter write failed");
                     }

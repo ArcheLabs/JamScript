@@ -364,3 +364,27 @@ cp tools/jam-native/browser-gateway.mjs "$work/"
 ```
 
 Stop the gateway with Ctrl+C before stopping js-jam-tiny.
+
+## Optional packet receipts for signed asset services
+
+Pass `--profile dual-v1 --receipts` to `jams native build` to emit
+`receiptFormat: "packet-v1"`. This changes the code hash. Existing builds
+retain their original storage behavior. Address expressions also accept
+quoted 0x literals with exactly 64 hexadecimal digits. They can bind an
+issuer or a fixed asset identifier at compile time.
+
+Refine hashes the exact signed packet with BLAKE2b-256. For a valid nonce and
+a normally returned action, accumulate stores a receipt under a zero byte,
+ASCII `receipt/v1` and the 32-byte packet hash. The 45-byte value contains
+signer (32), used nonce (8 LE), accumulation slot (4 LE) and a 0/1 flag for
+whether the application issued any storage write. A no-op can consume a nonce.
+The flag does not compare old and new values. Invalid signatures, stale
+nonces and arithmetic errors do not create a new receipt. Each accepted
+packet adds permanent storage cost. Use only with bounded test traffic.
+
+GET /v1/transactions/{id} falls back to finalized service storage on a cache
+miss or uncertain result. The recovered record includes wroteState, signer,
+nonce and accumulatedSlot. The finalizedHeader then identifies the read
+snapshot. Transport details like the original work package hash and
+intermediate events still require the gateway's live cache or saved logs.
+An absent receipt alone does not establish that resubmission is safe.
