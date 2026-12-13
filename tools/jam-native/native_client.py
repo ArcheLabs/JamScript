@@ -4,11 +4,18 @@ import hashlib
 import json
 import urllib.request
 from struct import pack
+from contextvars import ContextVar
+
+# Each async relay and its worker thread inherit the selected isolated node.
+validator_index = ContextVar("validator_index", default=0)
 
 
 def rpc(method, *args):
     body = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=args)).encode()
-    req = urllib.request.Request("http://127.0.0.1:19800/rpc", body,
+    index = validator_index.get()
+    if type(index) is not int or not 0 <= index < 6:
+        raise ValueError("unexpected tiny validator")
+    req = urllib.request.Request(f"http://127.0.0.1:{19800+index}/rpc", body,
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as response:
         obj = json.load(response)

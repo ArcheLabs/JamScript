@@ -9,7 +9,7 @@ if [[ -n ${JAMIXIR_HOME:-} ]]; then
   mkdir "$JAMIXIR_HOME/runtime"
   dir=$JAMIXIR_HOME/runtime
   data=/state
-  run=(-d --name locus-jam-dev --restart unless-stopped --cpus 1.8 --stop-timeout 45
+  run=(-d --name locus-jam-dev --restart unless-stopped --cpus 2 --stop-timeout 45
        --log-opt max-size=10m --log-opt max-file=3 -v "$JAMIXIR_HOME/db:/state")
 else
   dir=$(mktemp -d)
@@ -63,7 +63,9 @@ docker run "${run[@]}" --network none --memory 1100m -e DATA="$data" \
       opts=(-d "$DATA/db$i")
       if [[ $DATA = /state ]]; then
         # 0.8.1 assigns --db to both SQLite and RocksDB. Use per-node defaults.
-        opts=()
+        opts=(-l warning)
+        # Six BEAM runtimes share two cores. Park idle schedulers instead of spinning.
+        export ERL_FLAGS="+S 1:1 +A 1 +SDio 2 +sbwt none +sbwtdcpu none +sbwtdio none"
         rpc="--rpc-port $((19800+i))"
         export HOME="$DATA/db$i"
         mkdir -p "$HOME"
