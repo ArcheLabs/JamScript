@@ -20,4 +20,5 @@ template, root, dest = sys.argv[1:]
 Path(dest).write_text(Path(template).read_text().replace('"jambda/', json.dumps(root)[0:-1] + '/'))
 PY
 cargo build --manifest-path "$tmp/Cargo.toml" --locked
+if [[ $1 == --build-only ]]; then exit 0; fi
 RAYON_NUM_THREADS=1 python3 -B "$here/verify.py" "$CARGO_TARGET_DIR/debug/probe" "$@"

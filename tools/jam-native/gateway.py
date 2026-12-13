@@ -155,7 +155,7 @@ class Gateway:
                 await response.write(b": waiting\n\n")
 
 
-def application(gateway, port, origin=None):
+def application(gateway, port, origin=None, *, service_handler=None):
     host = f"127.0.0.1:{port}"
     if origin:
         parsed = urlsplit(origin)
@@ -194,7 +194,7 @@ def application(gateway, port, origin=None):
 
     app = web.Application(middlewares=[guard], client_max_size=65536)
     app.on_response_prepare.append(headers)
-    app.router.add_get("/v1/service", service)
+    app.router.add_get("/v1/service", service_handler or service)
     app.router.add_post("/v1/query", gateway.query)
     app.router.add_post("/v1/transactions", gateway.submit)
     app.router.add_get("/v1/transactions/{id}", gateway.status)

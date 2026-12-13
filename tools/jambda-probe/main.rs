@@ -115,11 +115,11 @@ fn work(sid: u32, code_hash: OpaqueHash, slot: u32, payload: Vec<u8>) -> WorkRep
         auth_code_host: 0,
         auth_code_hash: zero,
         context: RefineContext {
-            anchor: OpaqueHash([slot as u8; 32]),
+            anchor: OpaqueHash(blake2b(&slot.to_le_bytes())),
             state_root: zero,
             beefy_root: zero,
             lookup_anchor: zero,
-            lookup_anchor_slot: TimeSlot(0),
+            lookup_anchor_slot: TimeSlot(slot - 1),
             prerequisites: vec![],
         },
         authorization: ByteSequence::from(Vec::new()),
@@ -224,11 +224,30 @@ fn main() {
     let sid = args.next().unwrap().to_str().unwrap().parse().unwrap();
     let mut state = State::new(MemDb::default());
     let hash = install(sid, &mut state, blob);
-    for (i, line) in std::io::stdin().lines().enumerate() {
+    // DevNode launches a fresh VM per item. Restore only the application's
+    // storage, never execution caches or state from an aborted invocation.
+    let snapshot = args
+        .next()
+        .map(|v| v.to_str().unwrap().parse::<u32>().unwrap());
+    let mut lines = std::io::stdin().lines();
+    if snapshot.is_some() {
+        for line in lines.by_ref() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            let (key, value) = line.split_once(' ').unwrap();
+            state.overlay.update(
+                StoreKey::new_service_storage_key(&sid, &hex::decode(key).unwrap().into()),
+                StoreValue::ServiceStorage(hex::decode(value).unwrap()),
+            );
+        }
+    }
+    for (i, line) in lines.enumerate() {
         let line = line.unwrap();
         let mut fields = line.split_ascii_whitespace();
         let payload = hex::decode(fields.next().unwrap()).unwrap();
-        let slot = u32::try_from(i + 1).unwrap();
+        let slot = snapshot.unwrap_or_else(|| u32::try_from(i + 1).unwrap());
         let consensus = Arc::make_mut(&mut state.flash.consensus);
         consensus.new_slot(&TimeSlot(slot));
         consensus.init_core_assignments();
@@ -243,6 +262,22 @@ fn main() {
         let refined = hex::encode(bytes.as_slice());
         progress_accumulate::<GuestSpec, MemDb, _, _>(&mut state, vec![report], JamV1Backend)
             .expect("accumulate");
+        if snapshot.is_some() {
+            println!("{slot} {gas} {refined}");
+            for (key, entry) in state.overlay.iter_cache() {
+                if let StoreKey::ServiceStorage(k) = key {
+                    assert_eq!(k.service_id, sid);
+                    if let Some(value) = entry.value.as_deref() {
+                        let StoreValue::ServiceStorage(bytes) = value else {
+                            panic!("invalid storage")
+                        };
+                        println!("{} {}", hex::encode(k.key.as_slice()), hex::encode(bytes));
+                    }
+                }
+            }
+            println!("END");
+            return;
+        }
         // Keep the overlay across slots. No database or finality claims.
         print!("{slot} {gas} {refined}");
         for field in fields {

@@ -1,5 +1,7 @@
 # JamScript 原生服务在 Jambda 上的单机验收
 
+参见 [DevNode 启动、RPC 和重启验收](DEVNODE.md)。
+
 本工具用 Jambda TinySpec 和解释器执行 JamScript 的原生 JAM 产物。它只运行受信任的测试文件。无需 MiniJAM、节点 RPC、验证者或线上密钥。
 
 ## 复现
