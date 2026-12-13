@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 from aiohttp import web
 
@@ -143,6 +144,9 @@ class Node:
             _, packet, owner, nonce = unpack_request(self.abi, data)
             tx = digest(packet)
             nonce = nonce.to_bytes(8, "little")
+        return self.enqueue(tx, packet, owner, nonce)
+
+    def enqueue(self, tx, packet, owner, nonce, *, on_insert=None):
         old = self.db.execute("SELECT packet FROM jobs WHERE id=?", (tx,)).fetchone()
         if old and old[0] != packet:
             raise web.HTTPConflict(text="requestId already used")
@@ -154,6 +158,8 @@ class Node:
             with self.db:
                 self.db.execute("INSERT INTO jobs(id,packet,owner,nonce) VALUES(?,?,?,?)",
                                 (tx, packet, owner, nonce))
+                if on_insert:
+                    on_insert(self.db, tx)
             self.wake.set()
         result = self.receipt(tx)
         return web.json_response(result, status=202 if result["state"] == "queued" else 200)
@@ -188,7 +194,7 @@ class Node:
                                 or record[44] > 1):
                             raise RuntimeError("invalid packet receipt")
                         receipt["wroteState"] = bool(record[44])
-                receipt.update(state="committed", height=height)
+                receipt.update(state="committed", height=height, committedAt=int(time.time()))
         with self.db:
             if receipt["state"] == "committed":
                 self.db.executemany("DELETE FROM kv WHERE key=?", [(k,) for k in before.keys() - after.keys()])
@@ -222,7 +228,7 @@ class Node:
         await asyncio.gather(task, return_exceptions=True)
 
 
-def run(args):
+def run(args, configure=None):
     os.umask(0o077)
     args.data.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (args.data / "node.lock").open("a") as lock, tempfile.TemporaryDirectory() as tmp:
@@ -265,6 +271,8 @@ def run(args):
         node = Node(db, engine.resolve(), code, sid, abi)
         app = application(node, args.port, service_handler=node.service)
         app.router.add_get("/v1/health", node.health)
+        if configure:
+            configure(app, node)
         app.cleanup_ctx.append(node.lifespan)
         print(json.dumps(node.info()), flush=True)
         try:

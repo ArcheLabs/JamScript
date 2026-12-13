@@ -61,11 +61,14 @@ export function nativeWallet(seed: Uint8Array, kind: "ed25519" | "ml-dsa-65", pr
 
 export interface NativeStatus {
   id: string;
-  state: "queued" | "submitted" | "finalized" | "rejected" | "unknown";
+  state: "committed" | "failed" | "queued" | "submitted" | "finalized" | "rejected" | "unknown";
   service?: number;
   codeHash?: string;
   anchor?: string;
   workPackage?: string;
+  confirmation?: "local";
+  finalized?: false;
+  height?: number;
   finalizedHeader?: string;
   accumulatedSlot?: number;
   signer?: string;
@@ -87,7 +90,7 @@ export function nativeTransactionId(packet: Uint8Array): string {
 }
 
 /** Pin the service and code using a trusted local deployment receipt. */
-export function nativeGateway(base: string, service: number, codeHash: string) {
+export function nativeGateway<Local extends boolean = false>(base: string, service: number, codeHash: string, local?: Local) {
   const root = new URL("/v1/", base);
   const check = (sid: number, hash: string) => {
     if (sid !== service || hash !== codeHash) throw Error("native service mismatch");
@@ -109,14 +112,26 @@ export function nativeGateway(base: string, service: number, codeHash: string) {
     if (!response.ok) throw Error(`native gateway HTTP ${response.status}`);
     return response.json();
   }
+  function checkMode(value: {confirmation?: string; finalized?: unknown; height?: number}) {
+    if (local) {
+      if (value.confirmation !== "local" || value.finalized !== false ||
+          !Number.isSafeInteger(value.height) || value.height! < 0) throw Error("expected local confirmation");
+    } else if (value.confirmation === "local" || value.finalized === false) throw Error("unexpected local deployment");
+  }
   async function descriptor() {
-    const result = await request<{service: number; abi: NativeAbi & { codeHash: string }}>("service");
+    const result = await request<{service: number; confirmation?: string; abi: NativeAbi & { codeHash: string }}>("service");
     check(result.service, result.abi.codeHash);
+    checkMode(result);
     return result;
   }
   function validate(id: string, event: NativeStatus) {
-    if (event.id !== id || !["queued","submitted","finalized","rejected","unknown"].includes(event.state))
+    const allowed = local ? ["queued","committed","rejected","failed"] : ["queued","submitted","finalized","rejected","unknown"];
+    if (event.id !== id || !allowed.includes(event.state))
       throw Error("unexpected status");
+    if (event.state === "committed") {
+      checkMode(event);
+      if (event.service !== service || event.codeHash !== codeHash || !event.height) throw Error("unexpected local receipt");
+    }
     if (event.state === "finalized") {
       if (event.service !== service || event.codeHash !== codeHash || !event.finalizedHeader)
         throw Error("unexpected finalized receipt");
@@ -126,7 +141,9 @@ export function nativeGateway(base: string, service: number, codeHash: string) {
   return {
     service: descriptor,
     async query(query: string, addresses: string[]) {
-      const result = await request<NativeSnapshot>("query", { query, addresses });
+      type LocalSnapshot = Omit<NativeSnapshot,"finalized"> & {finalized:false; height:number; confirmation:"local"};
+      const result = await request<Local extends true ? LocalSnapshot : NativeSnapshot>("query", { query, addresses });
+      checkMode(result);
       check(result.service, result.codeHash);
       return result;
     },

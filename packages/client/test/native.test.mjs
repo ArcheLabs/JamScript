@@ -64,3 +64,25 @@ test("gateway pins the expected service and rejects remapped transaction IDs", a
   assert.deepEqual(await client.status(id), reply);
   assert.throws(() => client.status("../service"), /invalid transaction ID/);
 });
+
+test("DevNode commitments and network finality cannot be substituted", async t => {
+  const {nativeGateway} = await import("@jamscript/client/native");
+  const url="http://127.0.0.1:17878";
+  const network=nativeGateway(url, 13, "0x42");
+  const local=nativeGateway(url, 13, "0x42", true);
+  const id="a".repeat(64);
+  const committed={id,service:13,codeHash:"0x42",state:"committed",
+    confirmation:"local",finalized:false,height:3};
+  let reply=committed;
+  t.mock.method(globalThis,"fetch",async()=>Response.json(reply));
+  assert.deepEqual(await local.status(id),committed);
+  await assert.rejects(network.status(id),/unexpected status/);
+  await assert.rejects(network.query("get",[]),/local deployment/);
+  reply={...committed,codeHash:"bad"};
+  await assert.rejects(local.status(id),/local receipt/);
+  reply={...committed,finalized:true};
+  await assert.rejects(local.status(id),/local confirmation/);
+  reply={id,service:13,codeHash:"0x42",state:"finalized",finalizedHeader:"head"};
+  await assert.rejects(local.status(id),/unexpected status/);
+  await assert.rejects(local.query("get",[]),/local confirmation/);
+});
