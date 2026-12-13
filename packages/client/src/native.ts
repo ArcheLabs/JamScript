@@ -82,6 +82,10 @@ export interface NativeSnapshot {
   rows: { address: string; value: unknown; nonce: string }[];
 }
 
+export function nativeTransactionId(packet: Uint8Array): string {
+  return u8aToHex(blake2AsU8a(packet, 256)).slice(2);
+}
+
 /** Pin the service and code using a trusted local deployment receipt. */
 export function nativeGateway(base: string, service: number, codeHash: string) {
   const root = new URL("/v1/", base);
@@ -128,7 +132,7 @@ export function nativeGateway(base: string, service: number, codeHash: string) {
     },
     async submit(action: string, args: Record<string, Value>, packet: Uint8Array) {
       await descriptor();
-      const id = u8aToHex(blake2AsU8a(packet, 256)).slice(2);
+      const id = nativeTransactionId(packet);
       const result = await request<NativeStatus>("transactions", {action, args, packet: u8aToHex(packet).slice(2)});
       return validate(id, result);
     },

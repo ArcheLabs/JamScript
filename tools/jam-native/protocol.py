@@ -119,6 +119,13 @@ def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, s
         submitted(wp.hex(), anchor)
 
     def outcome(header):
+        # The package index can expire while the packet receipt stays finalized.
+        if abi.get("receiptFormat") == "packet-v1":
+            receipt = receipt_at(sid, abi, header, digest(packet))
+            if receipt:
+                if receipt["signer"] != owner or receipt["nonce"] != str(nonce):
+                    raise ValueError("unexpected finalized signer or nonce")
+                return dict(receipt, action=name, workPackage=wp.hex(), payloadBytes=len(packet))
         status = rpc("workPackageStatus", header, encode(wp), anchor)
         if "Ready" not in status:
             # A recently submitted best-chain anchor can be ahead of finality.
@@ -135,10 +142,7 @@ def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, s
         result = dict(service=sid, action=name, codeHash=abi["codeHash"], workPackage=wp.hex(),
                       finalizedHeader=header, accumulatedSlot=slot, payloadBytes=len(packet))
         if abi.get("receiptFormat") == "packet-v1":
-            receipt = receipt_at(sid, abi, header, digest(packet))
-            if not receipt or receipt["signer"] != owner or receipt["nonce"] != str(nonce):
-                raise ValueError("no matching finalized receipt")
-            result.update(receipt)
+            return None
         if owner:
             next_nonce = nonce_at(rpc, abi, sid, header, address)
             if next_nonce != nonce + 1:

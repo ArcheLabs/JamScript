@@ -105,7 +105,9 @@ class Gateway:
         data = await request.json()
         if not isinstance(data, dict):
             raise ValueError("expected object")
-        call = unpack_request(self.abi, data)
+        return self.enqueue(unpack_request(self.abi, data))
+
+    def enqueue(self, call):
         key = digest(call[1]).hex()
         if key not in self.jobs:
             if self.active and not self.active.done():

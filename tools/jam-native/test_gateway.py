@@ -135,3 +135,17 @@ class ForkStatusTest(unittest.TestCase):
             result=protocol.submit_call(9,{"codeHash":"abc"},b"code","transfer",b"packet",10,None,None,None)
             self.assertEqual(result["finalizedHeader"],"canonical")
             submit.assert_called_once()
+
+    def test_finalized_receipt_survives_missing_package_index(self):
+        import protocol
+        receipt = dict(id="abc", signer="sender", nonce="7", state="finalized", wroteState=True)
+        with patch("protocol.wait", lambda check: check("final")), \
+             patch("protocol.submit", return_value=(bytes(32), "anchor")), \
+             patch("protocol.receipt_at", return_value=receipt), patch("protocol.rpc") as rpc:
+            result = protocol.submit_call(9, {"receiptFormat":"packet-v1"}, b"code",
+                                          "transfer", b"packet", 10, "sender", bytes(32), 7)
+            self.assertEqual(result["state"], "finalized")
+            rpc.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unexpected finalized"):
+                protocol.submit_call(9, {"receiptFormat":"packet-v1"}, b"code",
+                                     "transfer", b"packet", 10, "sender", bytes(32), 8)
