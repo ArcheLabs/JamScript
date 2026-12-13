@@ -114,3 +114,24 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         with patch("gateway.receipt_at", return_value=receipt), patch("gateway.submit_call") as submit:
             self.assertEqual(self.gateway.relay(("issue", b"packet", self.owner, 0), lambda _: None), receipt)
             submit.assert_not_called()
+
+class ForkStatusTest(unittest.TestCase):
+    def test_anchor_can_reappear_after_both_heads_omit_it(self):
+        import protocol
+        def advance(check):
+            self.assertIsNone(check("temporary-fork"))
+            return check("canonical")
+        def query(method, header, *args):
+            if method == "bestBlock":
+                return {"header_hash": "temporary-fork"}
+            if method != "workPackageStatus":
+                raise AssertionError(method)
+            if header == "temporary-fork":
+                return {"Failed":"anchor is not in recent history"}
+            return {"Ready":{"ready_in":{"slot":12}}}
+        with patch("protocol.wait",advance), patch("protocol.rpc",query), \
+             patch("protocol.submit",return_value=(bytes(32),"anchor")) as submit, \
+             patch("protocol._check_code"), patch("protocol.last_accumulation",return_value=12):
+            result=protocol.submit_call(9,{"codeHash":"abc"},b"code","transfer",b"packet",10,None,None,None)
+            self.assertEqual(result["finalizedHeader"],"canonical")
+            submit.assert_called_once()

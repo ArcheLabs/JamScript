@@ -121,6 +121,10 @@ def submit_call(sid, abi, code, name, packet, previous, owner, address, nonce, s
     def outcome(header):
         status = rpc("workPackageStatus", header, encode(wp), anchor)
         if "Ready" not in status:
+            # A recently submitted best-chain anchor can be ahead of finality.
+            # Even both heads can briefly omit it during fork selection.
+            if status.get("Failed") == "anchor is not in recent history":
+                return None
             if "Failed" in status and rpc("workPackageStatus", rpc("bestBlock")["header_hash"], encode(wp), anchor) == status:
                 raise ValueError("package failed or expired, check state before retry")
             return None

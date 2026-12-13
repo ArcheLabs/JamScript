@@ -64,6 +64,7 @@ docker run "${run[@]}" --network none --memory 1100m -e DATA="$data" \
       if [[ $DATA = /state ]]; then
         # 0.8.1 assigns --db to both SQLite and RocksDB. Use per-node defaults.
         opts=()
+        rpc="--rpc-port $((19800+i))"
         export HOME="$DATA/db$i"
         mkdir -p "$HOME"
       fi
