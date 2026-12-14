@@ -387,6 +387,7 @@ dependencies = [
  "jam-pvm-common",
  "jam-types",
  "jamscript-crypto",
+ "ownership-core",
  "polkavm-derive",
 ]
 

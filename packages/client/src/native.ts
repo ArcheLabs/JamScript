@@ -5,6 +5,7 @@ import { blake2AsU8a, ed25519PairFromSeed, ed25519Sign } from "@polkadot/util-cr
 const text = (s: string) => new TextEncoder().encode(s);
 type Value = bigint | string | boolean;
 export interface NativeAbi {
+  browserWallets?: "native-v1";
   domain: number[];
   actions: { name: string; auth: string; selector: string | null; fields: string[]; types: string[] }[];
 }
@@ -20,6 +21,47 @@ function field(type: string, v: Value) {
   if (type === "address" && typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v)) return hexToU8a(v);
   if (type === "bool" && typeof v === "boolean") return Uint8Array.of(Number(v));
   throw Error("invalid native field");
+}
+
+function nativeBody(abi: NativeAbi, service: number, nonce: bigint, name: string, args: Record<string, Value>,
+                    profile: string, id: Uint8Array) {
+  const matches = abi.actions.filter(a => a.name === name);
+  const a = matches[0];
+  if (!Number.isInteger(service) || matches.length !== 1 || a.auth !== profile ||
+      a.fields[0] !== "from" || a.types[0] !== "address" || a.fields.length !== a.types.length ||
+      new Set(a.fields).size !== a.fields.length || Object.keys(args).length !== a.fields.length - 1 ||
+      !a.fields.slice(1).every(k => Object.hasOwn(args,k)) ||
+      abi.domain.length !== 32 || !abi.domain.every(x => Number.isInteger(x) && x >= 0 && x <= 255))
+    throw Error("invalid native action or arguments");
+  const prefix = abi.actions.length > 1 ? blake2AsU8a(text("jamscript/action/v1:" + name), 256).slice(0,8) : new Uint8Array();
+  if (a.selector !== (prefix.length ? u8aToHex(prefix) : null)) throw Error("selector mismatch");
+  return u8aConcat(uint(nonce,8), prefix, id, ...a.fields.slice(1).map((k,i) => field(a.types[i+1],args[k])));
+}
+
+/** Host receives a signing payload only. No external secret key enters the SDK. */
+export function nativeBrowserWallet(kind: "polkadot" | "evm" | "solana", publicKey: Uint8Array,
+    authorize: (payload: Uint8Array, domain: Uint8Array) => Promise<Uint8Array>) {
+  const tag = kind === "evm" ? 3 : kind === "polkadot" ? 4 : kind === "solana" ? 0 : -1;
+  const pk = Uint8Array.from(publicKey);
+  if (tag < 0 || pk.length !== (tag === 3 ? 20 : 32) || !pk.some(Boolean)) throw Error("invalid external account");
+  const header = Uint8Array.of(tag);
+  const id = blake2AsU8a(u8aConcat(text("JAMSCRIPT_NATIVE_ADDRESS_V1"),header,pk),256);
+  id[0] = tag;
+  let locked = false;
+  return {
+    address: u8aToHex(id),
+    lock() { locked = true; },
+    async sign(abi: NativeAbi, service: number, nonce: bigint, name: string, args: Record<string, Value>) {
+      if (locked || (tag !== 0 && abi.browserWallets !== "native-v1")) throw Error("wallet unavailable");
+      const body = nativeBody(abi,service,nonce,name,args,"dual-v1",id);
+      const domain = Uint8Array.from(abi.domain);
+      const message = u8aConcat(text("JAMSCRIPT_NATIVE_DUAL_V1"),header,domain,uint(BigInt(service),4),body);
+      const sig = await authorize(tag === 0 ? message : blake2AsU8a(message,256),domain);
+      const length = tag === 0 ? 64 : tag === 3 ? 65 : [65,65,66][sig[0]];
+      if (locked || sig.length !== length) throw Error("invalid external signature");
+      return u8aConcat(header,pk,sig,body);
+    },
+  };
 }
 
 /** Native wallet keys are separate from Ownership SignedActionV2. */
@@ -39,17 +81,7 @@ export function nativeWallet(seed: Uint8Array, kind: "ed25519" | "ml-dsa-65", pr
     lock() { locked = true; pair.secretKey.fill(0); },
     sign(abi: NativeAbi, service: number, nonce: bigint, name: string, args: Record<string, Value>) {
       if (locked) throw Error("wallet locked");
-      const matches = abi.actions.filter(a => a.name === name);
-      const a = matches[0];
-      if (!Number.isInteger(service) || matches.length !== 1 || a.auth !== profile ||
-          a.fields[0] !== "from" || a.types[0] !== "address" || a.fields.length !== a.types.length ||
-          new Set(a.fields).size !== a.fields.length || Object.keys(args).length !== a.fields.length - 1 ||
-          !a.fields.slice(1).every(k => Object.hasOwn(args,k)) ||
-          abi.domain.length !== 32 || !abi.domain.every(x => Number.isInteger(x) && x >= 0 && x <= 255))
-        throw Error("invalid native action or arguments");
-      const prefix = abi.actions.length > 1 ? blake2AsU8a(text("jamscript/action/v1:" + name), 256).slice(0,8) : new Uint8Array();
-      if (a.selector !== (prefix.length ? u8aToHex(prefix) : null)) throw Error("selector mismatch");
-      const body = u8aConcat(uint(nonce,8), prefix, id, ...a.fields.slice(1).map((k,i) => field(a.types[i+1],args[k])));
+      const body = nativeBody(abi,service,nonce,name,args,profile,id);
       const context = dual ? u8aConcat(text("JAMSCRIPT_NATIVE_DUAL_V1"), tag) : text("JAMSCRIPT_NATIVE_ED25519_V1");
       const message = u8aConcat(context, Uint8Array.from(abi.domain), uint(BigInt(service),4), body);
       const sig = pq ? ml_dsa65.sign(message, pair.secretKey, {context:text("JAMSCRIPT_OWNERSHIP_ACTION_V1")})

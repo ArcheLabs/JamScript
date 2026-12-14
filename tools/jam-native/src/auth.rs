@@ -39,6 +39,17 @@ pub fn verify_dual<'a>(
     let (&tag, rest) = packet.split_first()?;
     let (pk_len, sig_len) = match tag {
         0 => (32, 64),
+        #[cfg(feature = "browser-wallets")]
+        3 => (20, 65),
+        #[cfg(feature = "browser-wallets")]
+        4 => (
+            32,
+            match rest.get(32)? {
+                0 | 1 => 65,
+                2 => 66,
+                _ => return None,
+            },
+        ),
         5 => (1952, 3309),
         _ => return None,
     };
@@ -53,6 +64,28 @@ pub fn verify_dual<'a>(
     if &dual_address(tag, pk)? != from {
         return None;
     }
+    #[cfg(feature = "browser-wallets")]
+    if matches!(tag, 3 | 4) {
+        let owner = ownership_core::Ownership::new(
+            ownership_core::OwnershipKind::try_from(tag).ok()?,
+            pk.to_vec(),
+        )
+        .ok()?;
+        let commitment = jamscript_crypto::blake2_256(&msg);
+        if tag == 3 {
+            jamscript_crypto::verify_evm_ownership(&owner, sig, domain, &commitment).ok()?;
+        } else {
+            if sig[0] == 0
+                && VerifyingKey::from_bytes(pk.try_into().ok()?)
+                    .ok()?
+                    .is_weak()
+            {
+                return None;
+            }
+            jamscript_crypto::verify_polkadot_ownership(&owner, sig, &commitment).ok()?;
+        }
+        return Some(body);
+    }
     if tag == 0 {
         VerifyingKey::from_bytes(pk.try_into().ok()?)
             .ok()?
@@ -66,7 +99,8 @@ pub fn verify_dual<'a>(
 
 #[cfg(feature = "dual")]
 pub fn dual_address(tag: u8, pk: &[u8]) -> Option<[u8; 32]> {
-    if !matches!((tag, pk.len()), (0, 32) | (5, 1952)) {
+    let browser = cfg!(feature = "browser-wallets") && matches!((tag, pk.len()), (3, 20) | (4, 32));
+    if !browser && !matches!((tag, pk.len()), (0, 32) | (5, 1952)) {
         return None;
     }
     let mut id = b"JAMSCRIPT_NATIVE_ADDRESS_V1".to_vec();

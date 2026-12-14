@@ -90,3 +90,34 @@ fn dual_wallet_context_and_key_binding() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "browser-wallets")]
+fn polkadot_wrapped_raw_signature_is_bound_to_service() {
+    let key = SigningKey::from_bytes(&[8; 32]);
+    let pk = key.verifying_key().to_bytes();
+    let from = auth::dual_address(4, &pk).unwrap();
+    let body = [&[0u8; 8][..], &from].concat();
+    let domain = [9u8; 32];
+    let message = [
+        b"JAMSCRIPT_NATIVE_DUAL_V1".as_slice(),
+        &[4],
+        &domain,
+        &7u32.to_le_bytes(),
+        &body,
+    ]
+    .concat();
+    let digest = jamscript_crypto::blake2_256(&message);
+    let wrapped = [b"<Bytes>".as_slice(), &digest, b"</Bytes>"].concat();
+    let proof = key.sign(&wrapped).to_bytes();
+    let packet = [&[4u8][..], &pk, &[0], &proof, &body].concat();
+    assert_eq!(
+        auth::verify_dual(&domain, 7, &packet, sender),
+        Some(body.as_slice())
+    );
+    assert!(auth::verify_dual(&domain, 8, &packet, sender).is_none());
+    assert!(auth::verify_dual(&[0; 32], 7, &packet, sender).is_none());
+    for length in 0..packet.len() {
+        assert!(auth::verify_dual(&domain, 7, &packet[..length], sender).is_none());
+    }
+}

@@ -149,7 +149,7 @@ def nonce_at(rpc, abi, sid, block, owner):
 
 
 def dual_address(tag, public):
-    if not isinstance(public, bytes) or (tag, len(public)) not in ((0, 32), (5, 1952)):
+    if not isinstance(public, bytes) or (tag, len(public)) not in ((0, 32), (3, 20), (4, 32), (5, 1952)):
         raise ValueError("invalid dual wallet key")
     prefix = bytes([tag])
     digest = hashlib.blake2b(b"JAMSCRIPT_NATIVE_ADDRESS_V1" + prefix + public, digest_size=32).digest()
@@ -158,6 +158,8 @@ def dual_address(tag, public):
 
 def sign_dual(abi, sid, tag, public, sign, nonce, name, **args):
     """The ML-DSA-65 callback must use the JamScript ownership context."""
+    if tag not in (0, 5):
+        raise ValueError("external wallets require a browser signer")
     if args.get("from") != dual_address(tag, public):
         raise ValueError("signer mismatch")
     body = encode_field("u64", nonce) + _encode(abi, name, "dual-v1", args)
@@ -172,7 +174,14 @@ def sign_dual(abi, sid, tag, public, sign, nonce, name, **args):
 def inspect_packet(abi, packet, auth, name, values):
     if auth == "dual-v1":
         tag = packet[0] if packet else None
-        public_len, signature_len = {0: (32, 64), 5: (1952, 3309)}[tag]
+        layouts = {0: (32, 64), 5: (1952, 3309)}
+        if abi.get("browserWallets") == "native-v1":
+            layouts[3] = (20, 65)
+            if tag == 4 and len(packet) > 33 and packet[33] in (0, 1, 2):
+                layouts[4] = (32, 66 if packet[33] == 2 else 65)
+        if tag not in layouts:
+            raise ValueError("unsupported wallet")
+        public_len, signature_len = layouts[tag]
         address = dual_address(tag, packet[1:1 + public_len])
         body = packet[1 + public_len + signature_len:]
     elif auth == "ed25519-v1":

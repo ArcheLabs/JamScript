@@ -27,6 +27,11 @@ def build(args):
     for key in ("JAM_SIGNING_DOMAIN", "JAM_WALLET_PROFILE"):
         env.pop(key, None)
     env.pop("JAM_NATIVE_RECEIPTS", None)
+    env.pop("JAM_NATIVE_BROWSER_WALLETS", None)
+    if getattr(args, "browser_wallets", False):
+        if args.profile != "dual-v1":
+            raise ValueError("browser wallets require dual-v1")
+        env["JAM_NATIVE_BROWSER_WALLETS"] = "1"
     if args.receipts:
         if args.profile != "dual-v1":
             raise ValueError("native receipts require dual-v1")
@@ -126,6 +131,7 @@ def main():
     b.add_argument("source", type=Path)
     b.add_argument("--output", type=Path, required=True)
     b.add_argument("--profile", choices=["public", "ed25519-v1", "dual-v1"], default="public")
+    b.add_argument("--browser-wallets", action="store_true")
     b.add_argument("--receipts", action="store_true", help="store signed packet outcomes in service state")
     b.add_argument("--domain", help="32-byte signing domain in hex, default random for wallets")
     k = sub.add_parser("keygen", help="create a plaintext development key with mode 0600")

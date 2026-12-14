@@ -86,3 +86,26 @@ test("DevNode commitments and network finality cannot be substituted", async t =
   await assert.rejects(local.status(id),/unexpected status/);
   await assert.rejects(local.query("get",[]),/local confirmation/);
 });
+
+test("browser signers require opt-in and bind signatures to the selected identity", async () => {
+  const {nativeBrowserWallet}=await import("@jamscript/client/native");
+  const profile={...abi,browserWallets:"native-v1"};
+  for (const [kind,tag,len] of [["evm",3,20],["polkadot",4,32],["solana",0,32]]) {
+    let last;
+    const wallet=nativeBrowserWallet(kind,new Uint8Array(len).fill(7),async (payload,domain)=>{
+      assert.deepEqual([...domain],abi.domain);
+      if(tag)assert.equal(payload.length,32);
+      if(last)assert.notDeepEqual(last,payload);
+      last=payload;
+      return new Uint8Array(tag?65:64);
+    });
+    const sign=(service,profile)=>wallet.sign(profile,service,0n,"issue",{amount:1n});
+    if(tag)await assert.rejects(sign(5,abi));
+    const packet=await sign(5,profile);
+    assert.equal(packet[0],tag);
+    assert.equal(wallet.address,"0x"+Buffer.from(packet.slice(-40,-8)).toString("hex"));
+    await sign(6,profile);
+    wallet.lock();
+    await assert.rejects(sign(5,profile));
+  }
+});

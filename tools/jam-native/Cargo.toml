@@ -17,9 +17,11 @@ jam-types = { version = "=0.2.0", default-features = false }
 polkavm-derive = "=0.38.0"
 ed25519-dalek = { version = "=2.2.0", default-features = false }
 jamscript-crypto = { path = "../../crates/jamscript-crypto", default-features = false, optional = true }
+ownership-core = { path = "../../crates/ownership-core", default-features = false, optional = true }
 
 [features]
 receipts = ["dual"]
+browser-wallets = ["dual","dep:ownership-core"]
 dual = ["dep:jamscript-crypto"]
 
 [[example]]
