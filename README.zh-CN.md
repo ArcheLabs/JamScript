@@ -1,92 +1,95 @@
 <div align="center">
-  <img src="https://docs.minijam.xyz/zh-CN/img/logo.svg" width="96" alt="MiniJAM logo" />
 
-  # JamScript
+# JamScript
 
-  **以接近 TypeScript 的开发体验构建 JAM 服务。**
+**以接近 TypeScript 的开发体验构建 JAM 服务。**
 
-  [English](README.md) · [简体中文](README.zh-CN.md) · [文档](https://docs.minijam.xyz/zh-CN/docs/jamscript)
+[English](README.md) · [简体中文](README.zh-CN.md) · [文档](https://docs.minijam.xyz/zh-CN/docs/jamscript)
 
-  ![Release](https://img.shields.io/github/v/release/ArcheLabs/JamScript?include_prereleases&sort=semver)
-  ![License](https://img.shields.io/github/license/ArcheLabs/JamScript)
+![Release](https://img.shields.io/github/v/release/ArcheLabs/JamScript?include_prereleases&sort=semver)
+![License](https://img.shields.io/github/license/ArcheLabs/JamScript)
+
 </div>
 
-JamScript 将 JAM/PVM 的底层复杂度封装在一套简洁的语言、确定性构建流程和 `jams` CLI 中。开发者专注于服务逻辑，JamScript 负责编译工具链、PVM 产物、部署流程以及本地 Backend。
+JamScript 提供构建 JAM 服务所需的语言、编译器、CLI 和客户端 SDK。
+源码包含基于 Jambda 的单机开发流程，由 Jambda 执行
+编译后的 PVM 服务的 Refine 和 Accumulate 入口。
+[Locus 预览站](https://locus-preview.minijam.xyz/)通过 DevNode 运行钱包、
+转账、水龙头和流动性池。
 
-## ⚡ 安装
+## 开发方式
+
+| 方式 | 适用场景 | 确认方式 |
+| --- | --- | --- |
+| [Jambda DevNode](tools/jambda-probe/DEVNODE.md) | 用 `jams dev` 在本机运行单个原生服务，将状态、调用队列和回执保存在 SQLite 中 | 本地提交 |
+| [Jamixir 开发网络](tools/jam-native/README.md) | 在开发网络上验证原生服务部署和工作包提交 | 网络最终确认 |
+| [已发布的 MiniJAM 流程](https://docs.minijam.xyz/zh-CN/docs/jamscript) | 使用发行版 CLI、托管编译器和 Backend，接入配置好的 MiniJAM 网络 | 取决于所配置的网络 |
+
+## 启动 DevNode
+
+使用 Linux x86-64 和 JamScript 源码。按
+[Jambda 环境准备指南](tools/jambda-probe/README.md)安装 Python、锁定版本的
+Jambda、含 `rust-src` 的 Rust nightly 及 `cargo-jam-build`。
+将 `JAMBDA_DIR` 设为 Jambda 源码目录后，从 JamScript 根目录运行。
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r tools/jam-native/requirements.txt
+cargo build --locked -p jamscript-cli
+export PATH="$PWD/target/debug:$PATH"
+
+jams native build examples/jam-native-counter/service.ts --output .jams/dev/counter
+jams dev --artifact .jams/dev/counter --data .jams/dev/db --service 1000
+```
+
+另开一个终端，提交一次加法调用，等待回执并读取计数。
+
+```bash
+base=http://127.0.0.1:8787/v1
+curl -fsS "$base/health"
+tx=$(curl -fsS "$base/transactions" \
+  --json '{"requestId":"readme-demo-1","action":"increment","args":{"delta":3}}' |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+curl -fsSN "$base/transactions/$tx/events"
+curl -fsS "$base/query" --json '{"query":"count"}'
+```
+
+使用 `jams dev --data .jams/dev/db` 重启时会沿用原数据库。API 默认监听
+回环地址。请运行可信产物，并保持 DevNode API 仅在本机可访问。
+回执使用 `confirmation: "local"` 和 `finalized: false`。
+
+原生客户端 SDK 支持 Ed25519 和 ML-DSA-65 签名。在服务中显式启用浏览器钱包后，
+也可使用 EVM 和 Polkadot 钱包证明，以及 Solana 的 Ed25519 签名。
+参阅 [DevNode API 与恢复](tools/jambda-probe/DEVNODE.md)、
+[原生编译器与 ABI](tools/jam-native/README.md)和
+[Locus 接入](https://github.com/ArcheLabs/locus)。
+
+## 已发布的 MiniJAM 版本
+
+在发行版支持的平台上安装 CLI、托管编译器和 Backend，目前支持 Linux x86-64
+与 macOS Apple Silicon。
 
 ```bash
 curl -fsSL https://install.minijam.xyz/jamscript | bash
 ```
 
-安装器会自动选择最新发布的 JamScript 版本，并安装：
-
-- `jams` — JamScript CLI
-- 受 JamScript 管理的编译工具链
-- 与当前 JamScript 版本匹配的原生 `jamscript-service-backend`
-
-当前支持：**Linux x86_64** 与 **macOS Apple Silicon**。
-
-如需固定版本：
-
-```bash
-curl -fsSL https://install.minijam.xyz/jamscript \
-  | bash -s -- --version v0.1.0-rc.8
-```
-
-## 🧩 示例
-
-```typescript
-import { action, wallet, u64 } from "jam";
-
-export const increment = action({
-  auth: wallet(),
-  input: { value: u64 },
-  execute(ctx, input) {
-    return input.value + 1;
-  },
-});
-```
-
-构建并部署：
+如需指定发行版本，可在 `bash` 后追加 `-s -- --version <tag>`。
+上面的 DevNode 流程从源码构建。已有 MiniJAM 项目并配置好本地网络时，
+可使用发行版流程。
 
 ```bash
 jams build
 jams deploy --network local
-```
-
-应用需要本地 Backend 时：
-
-```bash
 jams backend start --network local
 ```
 
-## ✨ JamScript 为你处理
+## 开发状态
 
-- 确定性的 JamScript → PVM 构建
-- 编译器与工具链自动管理
-- JAM 兼容的类型 ABI 与托管状态
-- Ownership 所有权授权
-- MiniJAM 部署
-- 通过 `jams` CLI 管理本地 Backend
+JamScript 和原生编译器仍处于开发者预览阶段。DevNode 单机运行一个服务，
+本地 Gas 数据用于诊断。验证最终确认需要使用开发网络。
+通用 JAM 主网部署仍是后续工作。
 
-正常应用开发无需直接处理 Refine / Accumulate 等底层细节。
+## 许可证
 
-## 📚 文档
-
-语言、架构、部署与示例请查看：
-
-**[JamScript 文档 →](https://docs.minijam.xyz/zh-CN/docs/jamscript)**
-
-## ⚠️ 当前限制
-
-JamScript `v0.1` 目前仍是 RC / 测试网开发者预览版本。
-
-- 当前实现使用成熟的 PolkaVM 工具链。这提供了可靠的执行基础，但也带来了一定的效率损失；随着工具链进一步针对 JamScript 优化，我们会逐步降低这部分开销。
-- 当前 ScriptC 执行路径中，部分普通数值计算默认仍通过浮点 `number` 表示。服务边界上的 `u64`、`u128` 等定宽 ABI 类型仍然是明确的，但内部数值 lowering 尚未完全优化；正式版本会重点优化这一问题。
-- 当前版本暂不支持 Windows。
-- 通用 JAM 主网部署仍属于后续工作。
-
-## 📄 License
-
-Apache-2.0
+[Apache-2.0](LICENSE)
