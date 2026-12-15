@@ -41,6 +41,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum CommandKind {
+    /// Local Jambda DevNode (source checkout).
+    #[command(disable_help_flag = true)]
+    Dev {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Native JAM on the isolated Jamixir tiny network (source checkout).
+    #[command(disable_help_flag = true)]
+    Native {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     New {
         name: String,
     },
@@ -241,6 +253,34 @@ struct NativeConfig {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        CommandKind::Dev { args } => {
+            let entry =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/jambda-probe/dev.py");
+            let mut cmd = std::process::Command::new("python3");
+            cmd.arg("-B").arg(entry).args(args);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                Err(cmd.exec()).context("starting local DevNode")
+            }
+            #[cfg(not(unix))]
+            bail!("DevNode currently requires Unix")
+        }
+        CommandKind::Native { args } => {
+            let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/jam-native/cli.py");
+            if !entry.is_file() {
+                bail!("native commands require the original JamScript checkout");
+            }
+            let status = std::process::Command::new("python3")
+                .arg(entry)
+                .args(args)
+                .status()
+                .context("starting native JAM commands")?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1))
+            }
+            Ok(())
+        }
         CommandKind::New { name } => new_project(&name),
         CommandKind::Check { path } => {
             let (_, ir) = load(&path)?;

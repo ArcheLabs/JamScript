@@ -2168,6 +2168,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jamscript-target-native"
+version = "0.1.0"
+dependencies = [
+ "jamscript-ir",
+ "jamscript-parser",
+ "serde_json",
+ "service-runtime-core",
+ "swc_ecma_ast",
+ "tempfile",
+]
+
+[[package]]
 name = "jamscript-toolchain"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,39 @@
+[workspace]
+
+[package]
+name = "jam-native-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+authors = ["JamScript contributors"]
+
+[package.metadata.jam]
+type = "service"
+
+[dependencies]
+jam-pvm-common = { version = "=0.2.0", default-features = false, features = ["service"] }
+jam-types = { version = "=0.2.0", default-features = false }
+polkavm-derive = "=0.38.0"
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+jamscript-crypto = { path = "../../crates/jamscript-crypto", default-features = false, optional = true }
+ownership-core = { path = "../../crates/ownership-core", default-features = false, optional = true }
+
+[features]
+receipts = ["dual"]
+browser-wallets = ["dual","dep:ownership-core"]
+dual = ["dep:jamscript-crypto"]
+
+[[example]]
+name = "pqc_fixture"
+required-features = ["dual"]
+
+[dev-dependencies]
+fips204 = { version = "=0.4.6", default-features = false, features = ["ml-dsa-65"] }
+
+[profile.production]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
