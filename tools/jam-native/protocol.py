@@ -1,4 +1,4 @@
-"""JIP-2 work packages for the loopback Jamixir tiny development network."""
+"""JIP-2 work packages for the loopback tiny development network."""
 import base64
 import hashlib
 import secrets
@@ -64,7 +64,7 @@ def deploy(code):
     log("code", h.hex(), len(code), flush=True)
     params = rpc("parameters")["V1"]
     if (params["val_count"], params["core_count"]) != (6, 2):
-        raise ValueError("expected Jamixir tiny parameters")
+        raise ValueError("expected tiny network parameters")
     wait(lambda b: rpc("beefyRoot", b) and rpc("stateRoot", b))
     create = (bytes([1, 0]) + h + pack("<QQQQ", len(code), 1_000_000, 100_000, 10**9)
               + bytes(128 + 1 + 8 + 1) + secrets.token_bytes(32))

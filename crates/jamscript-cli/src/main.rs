@@ -47,7 +47,7 @@ enum CommandKind {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Native JAM on the isolated Jamixir tiny network (source checkout).
+    /// Experimental native JAM service tooling (source checkout).
     #[command(disable_help_flag = true)]
     Native {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

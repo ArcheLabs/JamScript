@@ -1,4 +1,4 @@
-"""Jambda local execution versus recorded Jamixir business outcomes."""
+"""Jambda local execution versus recorded wallet and counter outcomes."""
 import hashlib
 import json
 import subprocess
@@ -42,7 +42,7 @@ def wallet(directory):
     abi = json.loads((directory / "native.abi.json").read_text())
     digest = hashlib.blake2b(path.read_bytes(), digest_size=32).hexdigest()
     check(digest == "caf10fc7dfa4f0e7f8b3d6adc3f6cbebe8093adc08c065d0e5e5d3c1ba8f61b4"
-          and abi["codeHash"] == "0x" + digest, "expected Jamixir dual-v1 fixture")
+          and abi["codeHash"] == "0x" + digest, "expected historical dual-v1 fixture")
     sid = 2267258899
     _, steps = wallet_steps(None, abi, sid)
     packets = [req["packet"] for _, req, _ in steps]

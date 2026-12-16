@@ -1,4 +1,4 @@
-"""Developer commands for an isolated Jamixir tiny network."""
+"""Developer commands for an configured tiny development network."""
 import argparse
 import json
 import os

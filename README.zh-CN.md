@@ -22,7 +22,6 @@ JamScript 提供构建 JAM 服务所需的语言、编译器、CLI 和客户端 
 | 方式 | 适用场景 | 确认方式 |
 | --- | --- | --- |
 | [Jambda DevNode](tools/jambda-probe/DEVNODE.md) | 用 `jams dev` 在本机运行单个原生服务，将状态、调用队列和回执保存在 SQLite 中 | 本地提交 |
-| [Jamixir 开发网络](tools/jam-native/README.md) | 在开发网络上验证原生服务部署和工作包提交 | 网络最终确认 |
 | [已发布的 MiniJAM 流程](https://docs.minijam.xyz/zh-CN/docs/jamscript) | 使用发行版 CLI、托管编译器和 Backend，接入配置好的 MiniJAM 网络 | 取决于所配置的网络 |
 
 ## 启动 DevNode
@@ -30,7 +29,9 @@ JamScript 提供构建 JAM 服务所需的语言、编译器、CLI 和客户端 
 使用 Linux x86-64 和 JamScript 源码。按
 [Jambda 环境准备指南](tools/jambda-probe/README.md)安装 Python、锁定版本的
 Jambda、含 `rust-src` 的 Rust nightly 及 `cargo-jam-build`。
-将 `JAMBDA_DIR` 设为 Jambda 源码目录后，从 JamScript 根目录运行。
+编译执行器需要私有 Jambda 仓库的读取权限。将 `JAMBDA_DIR` 设为锁定提交的
+源码目录。若已有经批准且兼容的执行器，每次启动时可加上
+`--engine /absolute/path/to/probe`。以下命令从 JamScript 根目录运行。
 
 ```bash
 python3 -m venv .venv
