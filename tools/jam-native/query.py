@@ -1,4 +1,4 @@
-"""Read multiple addresses from one finalized Jamixir block."""
+"""Read multiple addresses from one finalized JAM block."""
 import argparse
 import json
 from pathlib import Path

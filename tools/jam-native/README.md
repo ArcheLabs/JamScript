@@ -60,64 +60,6 @@ sha256sum tools/jam-native/dist/jam-native-service.jam
 The guest has its own lockfile. The host parser still uses the existing workspace.
 The normal jams build and MiniJAM deployment paths are unchanged.
 
-## Run a disposable network
-
-On Ubuntu 24.04 install Docker, OpenSSL, libatomic1, libnuma1 and libsnappy1v5.
-Run scripts/run-jamixir-tiny.sh in a separate terminal. It verifies the release
-archive, then generates a dev chain spec with PolkaJam nightly-2026-12-12
-and checks its canonical JSON digest. Jamixir 0.8.1 ships a spec with
-Bootstrap 0.1.29 which exhausted gas during writes on this machine. The
-generated spec uses Bootstrap 0.2.0. Only Jamixir runs as a validator.
-The script runs six bundled development keys on container
-loopback only. No persistent volume or host ports are used. Stopping the
-container deletes this test chain.
-
-On small Linux x86-64 hosts where PVM fails with ENOMEM at memory.rs:37,
-use the following optional invocation with GCC installed.
-
-```sh
-JAMIXIR_SPARSE_MEMORY=1 scripts/run-jamixir-tiny.sh
-```
-
-This loads a container-only mmap wrapper for 4 GiB anonymous shared mappings.
-MAP_NORESERVE defers backing allocation. Writes can still fail under memory
-pressure. The 850 MiB container limit remains in effect. Do not use this
-workaround on production validators.
-
-After node 0 starts serving RPC, run as a user permitted to enter its network
-namespace. This creates one new service per invocation, submits the code
-preimage and waits for finalized totals 3 and 8. The test checks tiny parameters
-and the bootstrap code hash, which do not uniquely identify a network.
-Use only this disposable container.
-
-```sh
-docker exec js-jam-tiny tail /tmp/node0.log
-pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny) &&
-  nsenter -t "$pid" -n python3 tools/jam-native/smoke.py
-# Build and run a second service on the same network.
-scripts/build-jam-native.sh examples/jam-native-inventory/service.ts
-nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example inventory
-scripts/build-jam-native.sh examples/jam-native-limit/service.ts
-nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example limit
-docker stop js-jam-tiny
-```
-
-The JIP-2 test encodes a single work item with no imports, extrinsics or
-prerequisites. See the [Jamixir SDK](https://github.com/jamixir/jamixir-sdk)
-for the Bootstrap and work package formats. On timeout inspect the logged
-package hash and validator logs before running again.
-
-The inventory test expects 12 units received, 5 sold, an oversell of 8
-without state changes, then 2 more sold. Each check waits for a newer
-finalized service accumulation slot. Run one writer per service.
-The reservation test starts at 6 units, rejects disabled and over-limit
-requests, and then accepts the last 4 units. The denied flag belongs to this
-example and only records the most recent decision.
-
-Set JAMIXIR_CACHE to an absolute directory containing node.tgz and polka.tgz
-to reuse both verified release downloads. Both checksums remain mandatory.
-The ordinary jams CLI, MiniJAM deployments and Locus remain unchanged.
-
 ## Address maps and finalized queries
 
 The [accounts example](../../examples/jam-native-accounts/service.ts) declares
@@ -132,20 +74,7 @@ byte length (little-endian u16), the schema bytes and a 32-byte address.
 Record fields follow declaration order, with 8 bytes for u64 (little endian),
 1 for bool and 32 for address. Later reads see staged writes to the same key.
 
-Run before stopping the tiny network, using the service ID printed by smoke.
-
-```sh
-scripts/build-jam-native.sh examples/jam-native-accounts/service.ts
-nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example accounts
-read -r service_id
-nsenter -t "$pid" -n python3 tools/jam-native/query.py "$service_id" getAccount \
-  "$(printf '01%.0s' {1..32})" "$(printf '02%.0s' {1..32})"
-```
-
-The client checks the ABI code hash against the service and reads all keys
-at one finalized block. Missing records return null. Expect balances 75 and
-25 with change counts 3 and 2. Preserve the matching ABI with the blob and
-pass it via --abi if another build has replaced dist.
+Query a locally installed counter or address map through the [DevNode API](../jambda-probe/DEVNODE.md). Missing records return null. Keep the ABI with the artifact used to initialize the database.
 
 ## Signed wallet maps
 
@@ -164,8 +93,6 @@ must omit JAM_SIGNING_DOMAIN. Mixed public and wallet actions are rejected.
 ```sh
 JAM_SIGNING_DOMAIN=$(openssl rand -hex 32) scripts/build-jam-native.sh examples/jam-native-wallet/service.ts
 cargo test --locked --manifest-path tools/jam-native/Cargo.toml --test auth
-pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
-nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example wallet
 ```
 
 The ABI marks signed actions as `ed25519-v1`. Sign the concatenation of
@@ -196,8 +123,6 @@ JAM_SIGNING_DOMAIN=$(openssl rand -hex 32) JAM_WALLET_PROFILE=dual-v1 \
 cargo build --locked --manifest-path tools/jam-native/Cargo.toml --features dual --example pqc_fixture
 cargo test --locked --manifest-path tools/jam-native/Cargo.toml --features dual --test auth
 python3 -m unittest discover tools/jam-native
-pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
-nsenter -t "$pid" -n python3 tools/jam-native/smoke.py --example dual
 ```
 
 The example signer is deterministic and uses a public test seed. The Python
@@ -228,142 +153,43 @@ the rest of refine, accumulation and work package overhead.
 
 ## Using jams native from a checkout
 
-The experimental commands use the original source checkout, Python 3.11+,
-Node 24 and the Rust toolchain above. Run the network script in a separate
-terminal first. The CLI uses loopback JIP-2 port 19800 in the container
-network namespace. It does not start validators or expose ports. Existing
-top-level build and deploy commands retain their original behavior.
+Build the CLI and client from source. Use [DevNode](../jambda-probe/DEVNODE.md) to run a native artifact locally.
 
 ```bash
 cargo build --locked -p jamscript-cli
-(cd packages/client && npm ci && npm run build)
+npm --prefix packages/client ci
+npm --prefix packages/client run build
 export PATH="$PWD/target/debug:$PATH"
 work=$(mktemp -d)
-jams native build examples/jam-native-wallet/service.ts --profile dual-v1 --output "$work/art"
-jams native keygen "$work/alice.key" --kind ml-dsa-65 >"$work/alice.json"
-jams native keygen "$work/bob.key" --kind ed25519 >"$work/bob.json"
-alice=$(node -p "require('$work/alice.json').address")
-bob=$(node -p "require('$work/bob.json').address")
-pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
-native_tiny() { nsenter -t "$pid" -n "$PWD/target/debug/jams" native "$@"; }
-native_tiny deploy "$work/art" >"$work/deploy.json"
-sid=$(node -p "require('$work/deploy.json').service")
-native_tiny call "$work/art" "$sid" issue --args '{"amount":100}' --key "$work/alice.key"
-native_tiny call "$work/art" "$sid" transfer --args "{\"to\":\"$bob\",\"amount\":30}" --key "$work/alice.key"
-native_tiny call "$work/art" "$sid" transfer --args "{\"to\":\"$alice\",\"amount\":5}" --key "$work/bob.key"
-native_tiny query "$sid" getAccount "$alice" "$bob" --abi "$work/art/native.abi.json" --nonces
+jams native build examples/jam-native-wallet/service.ts --profile dual-v1 --receipts --output "$work/art"
+jams native keygen "$work/alice.key" --kind ml-dsa-65
 ```
 
-Expect 75 and 25 with next nonces 2 and 1. Keep the working directory private.
-Key files contain plaintext test seeds and are created exclusively with mode
-0600. Never use production keys. The CLI rejects links and group/world-readable
-key files. Build writes to a new directory. Signed builds choose a fresh domain
-unless --domain is supplied. Use only a trusted local ABI and matching code.
+Keep the test key and artifact directory private. Signed builds choose a fresh domain unless `--domain` is supplied. Match the client deployment ABI and code hash to the running service.
 
-JSON goes to stdout. Save stderr too, since it contains the package hash and
-anchor before submission. Use one writer per service. A call checks final
-work package readiness and service accumulation, plus the nonce for signed
-calls. Read business state separately. A valid no-op can consume a nonce.
-After timeout check the logged package and finalized state before retrying.
+### Submit signed calls to DevNode
 
-### Browser signature handoff
-
-Bundle the SDK with a browser bundler. The application supplies the trusted
-native ABI, service ID and the next nonce read at a finalized block. For the
-first issue of a fresh disposable wallet, the nonce is zero.
+Start the built dual-v1 artifact with [DevNode](../jambda-probe/DEVNODE.md).
+The app supplies the trusted ABI, service ID and code hash from that deployment.
+Use the returned portfolio nonce at signing time. A missing record on a new
+deployment starts at nonce zero. Only the signed packet and public call
+arguments are sent to the API.
 
 ```ts
-import { nativeWallet } from "@jamscript/client/native";
+import { nativeGateway, nativeWallet } from "@jamscript/client/native";
 
-const seed = crypto.getRandomValues(new Uint8Array(32));
+const gateway = nativeGateway("http://127.0.0.1:8787", serviceId, codeHash, true);
 const wallet = nativeWallet(seed, "ml-dsa-65", "dual-v1");
-seed.fill(0);
-const packet = wallet.sign(abi, serviceId, 0n, "issue", { amount: 17n });
-wallet.lock();
-```
-
-Save just the Uint8Array bytes as issue.bin. This example intentionally
-discards the wallet. Locking disables further signatures on that instance.
-The CLI checks the action bytes, signer address and current nonce. The on-chain
-service verifies the signature. Never send the seed to the relay.
-
-```bash
-native_tiny call "$work/art" "$sid" issue --args '{"amount":17}' --packet issue.bin
-```
-
-## Native Gateway for local browser development
-
-Use the signed dual-v1 artifact and deploy receipt from the checkout example.
-Run the following in that shell with the isolated network still running.
-The gateway requires aiohttp and binds to 127.0.0.1 inside the network namespace.
-Use a trusted development machine. Anyone with access to that loopback can
-send requests. The origin filter controls browser access only. Do not publish
-this endpoint or use real keys.
-
-```bash
-python3 -m pip install -r tools/jam-native/requirements.txt
-native_tiny gateway "$work/art" "$sid" --origin http://127.0.0.1:5173
-```
-
-The host must match 127.0.0.1 and the selected port (default 8787).
-The server accepts one additional exact origin via --origin. It does not
-provide raw RPC, deployment or key management endpoints. Service startup
-and finalized reads verify the code hash. Keep the ABI and deployment
-receipt locally trusted. Only the service verifies signatures on chain.
-
-| Route | Result |
-| --- | --- |
-| GET /v1/service | Service ID, ABI and finalized block |
-| POST /v1/query | One finalized snapshot for 1–16 addresses, including next nonces |
-| POST /v1/transactions | Accept an action name, args without from and hex packet without 0x |
-| GET /v1/transactions/{id} | Latest observed status |
-| GET /v1/transactions/{id}/events | Server-sent events from the beginning of the cached history |
-
-Send application/json and use decimal strings for u64 values. The SDK converts
-bigints before sending. Address inputs include 0x. The ID is BLAKE2b-256 of
-the signed packet, hex without 0x. A repeated identical packet returns its
-existing job. Re-signing can produce a different packet. Allow one active
-submission per service, with no other writers. A competing job gets HTTP 409.
-The in-memory history holds up to 256 jobs and is lost on restart.
-After a disconnect, call status or subscribe again. Reconnects replay earlier
-events. For unknown status, check the work package and finalized state
-before retrying. The server never automatically resubmits.
-
-A finalized event requires a ready work package, service accumulation and
-a single nonce advance. Always read the business state afterward. A rejected
-event indicates a local nonce check failed. An unknown event can also mean
-a signature failed in the service or a node call failed. No application
-receipt is inferred from these signals.
-
-```ts
-import { nativeGateway } from "@jamscript/client/native";
-
-const gateway = nativeGateway("http://127.0.0.1:8787", receipt.service, receipt.codeHash);
 const { rows } = await gateway.query("getAccount", [wallet.address]);
 const args = { amount: 100n };
-const packet = wallet.sign(abi, receipt.service, BigInt(rows[0].nonce), "issue", args);
+const packet = wallet.sign(abi, serviceId, BigInt(rows[0].nonce), "issue", args);
 const { id } = await gateway.submit("issue", args, packet);
 const unsubscribe = gateway.subscribe(id, console.log, console.error);
 ```
 
-### Chromium smoke test
-
-Use another shell with the same absolute work path and a Chromium binary.
-The test serves an empty local page on 127.0.0.1:5173, injects the browser
-SDK, creates two disposable keys, issues 100 units and transfers 30 then 5.
-It checks duplicate submission, reconnect, status and finalized balances.
-Both the test page and Chromium run inside the isolated namespace.
-
-```bash
-pid=$(docker inspect -f '{{.State.Pid}}' js-jam-tiny)
-npm install --prefix "$work" --no-save esbuild@0.28.2 playwright-core@1.65.2
-"$work/node_modules/.bin/esbuild" packages/client/dist/native.js --bundle \
-  --platform=browser --global-name=JamNative --outfile="$work/sdk.js"
-cp tools/jam-native/browser-gateway.mjs "$work/"
-(cd "$work" && CHROMIUM=/usr/bin/chromium nsenter -t "$pid" -n node browser-gateway.mjs)
-```
-
-Stop the gateway with Ctrl+C before stopping js-jam-tiny.
+The gateway uses the hash of the exact packet as the transaction ID.
+Check `wroteState` on the resulting commit and read back the balance. Keep
+the DevNode API on loopback, and keep wallet seeds in the signer.
 
 ## Optional packet receipts for signed asset services
 
@@ -382,29 +208,6 @@ The flag does not compare old and new values. Invalid signatures, stale
 nonces and arithmetic errors do not create a new receipt. Each accepted
 packet adds permanent storage cost. Use only with bounded test traffic.
 
-GET /v1/transactions/{id} falls back to finalized service storage on a cache
-miss or uncertain result. The recovered record includes wroteState, signer,
-nonce and accumulatedSlot. The finalizedHeader then identifies the read
-snapshot. Transport details like the original work package hash and
-intermediate events still require the gateway's live cache or saved logs.
-An absent receipt alone does not establish that resubmission is safe.
-
-### Persistent local development
-
-For a new isolated deployment set JAMIXIR_HOME to an absolute private
-directory with an empty db/ subdirectory. The launcher creates runtime/
-once and starts the detached locus-jam-dev container with restart policy
-unless-stopped. Use docker start on subsequent boots. The pinned 0.8.1
-tiny release defaults to storage_persist=false. The persistent profile
-changes this setting after archive verification and assigns a different
-HOME under /state to each validator. Passing --db here makes the SQL file
-and the RocksDB directory collide. Both stores must survive a restart.
-The six bundled validator identities are public test fixtures. Keep
-network mode none. Do not expose the node RPC or reuse these identities.
-
-Stop the container before copying db/ consistently. Keep runtime/, spec,
-the deployment receipt, issuer material and artifacts with the backup.
-Verify the previous finalized header and state root, finalized service
-code and receipts after restarting. A fresh genesis alone cannot prove
-continuity. Logs rotate at three files of 10 MiB. Monitor disk use and
-stop writes if finality stalls.
+Read the outcome through [DevNode transaction status](../jambda-probe/DEVNODE.md).
+The response includes `wroteState` for a committed signed call. Check the
+existing packet ID and current state before retrying a submission.

@@ -22,7 +22,6 @@ workflow for its wallet, transfers, faucet, and liquidity pools.
 | Path | Use it for | Confirmation |
 | --- | --- | --- |
 | [Jambda DevNode](tools/jambda-probe/DEVNODE.md) | Run one native service locally with `jams dev` and persist state, queued calls, and receipts in SQLite | Local commit |
-| [Jamixir development network](tools/jam-native/README.md) | Exercise native service deployment and work-package submission on a development network | Network finality |
 | [Published MiniJAM workflow](https://docs.minijam.xyz/zh-CN/docs/jamscript) | Use the release CLI, managed compiler, and backend with a configured MiniJAM profile | Depends on the configured network |
 
 ## Quick start with DevNode
@@ -30,8 +29,11 @@ workflow for its wallet, transfers, faucet, and liquidity pools.
 Use Linux x86-64 and build from the JamScript source checkout.
 Prepare Python, the pinned Jambda checkout, Rust nightly with `rust-src`,
 and `cargo-jam-build` using the [Jambda setup guide](tools/jambda-probe/README.md).
-Set `JAMBDA_DIR` to that checkout before running the following from the
-JamScript root.
+Source builds of the engine require access to the private Jambda repository. Set
+`JAMBDA_DIR` to the pinned checkout. Linux x86-64 users can download the prebuilt probe and pass its absolute path
+through `--engine` on each `jams dev` invocation.
+[DevNode probe 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)
+Run the following from the JamScript root.
 
 ```bash
 python3 -m venv .venv

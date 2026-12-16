@@ -1,4 +1,4 @@
-"""Loopback-only browser relay for a single signed Jamixir tiny service."""
+"""Loopback-only browser relay for a single signed native service."""
 import asyncio
 import json
 import re
