@@ -364,11 +364,18 @@ def run(args, configure=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="jams dev", description=__doc__)
     parser.add_argument("--data", type=Path, default=Path(".jams/dev"))
-    parser.add_argument("--artifact", type=Path, help="native service directory on first start")
+    artifact = parser.add_mutually_exclusive_group()
+    artifact.add_argument("--artifact", type=Path, help="native service directory on first start")
+    artifact.add_argument("--demo", action="store_true", help="start the packaged counter service")
     parser.add_argument("--service", type=int, help="service ID (default 1000)")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--engine", type=Path, help="use this engine instead of the local or downloaded probe")
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if args.demo:
+            args.artifact = HERE / "counter"
+            if not (args.artifact / "native.abi.json").is_file():
+                raise ValueError("--demo requires the packaged DevNode runtime; use --artifact for a source build")
+        run(args)
     except (ValueError, OSError, sqlite3.Error, subprocess.CalledProcessError, tarfile.TarError) as exc:
         parser.error(str(exc))

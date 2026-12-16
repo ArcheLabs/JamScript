@@ -71,6 +71,13 @@ make_archive() {
     printf '#!/usr/bin/env bash\nexit 0\n' > "${fixture_dir}/jamscript"
     chmod 0755 "${fixture_dir}/jamscript"
   fi
+  if [[ "$mode" == 'with-devnode' || "$mode" == 'missing-devnode-notices' ]]; then
+    printf '#!/usr/bin/env bash\nexit 0\n' > "${fixture_dir}/jams-devnode-${version#v}"
+    chmod 0755 "${fixture_dir}/jams-devnode-${version#v}"
+    if [[ "$mode" == 'with-devnode' ]]; then
+      printf 'fixture DevNode notices\n' > "${fixture_dir}/jams-devnode-${version#v}.licenses.txt"
+    fi
+  fi
   if [[ "$mode" == 'missing-jams' ]]; then
     rm -f "${fixture_dir}/jams"
   fi
@@ -210,5 +217,16 @@ make_archive
 HOME="$home_dir" PATH="$test_path" JAMSCRIPT_INSTALL_TEST=1 JAMSCRIPT_INSTALL_TEST_ASSET_DIR="$asset_dir" \
   JAMSCRIPT_TEST_LOG="$log_file" bash "$ROOT/install.sh" --version "$version" --bin-dir "$custom_bin" >/dev/null
 test -x "${custom_bin}/jams"
+
+if [[ "$platform" == 'linux-x86_64' ]]; then
+  make_archive missing-devnode-notices
+  run_expect_failure run_install
+  grep -Fq 'missing DevNode runtime license notices' "${tmp}/failure.out"
+  make_archive with-devnode
+  run_install >/dev/null
+  cmp "${fixture_dir}/jams-devnode-${version#v}" "${bin_dir}/jams-devnode-${version#v}"
+  test -x "${bin_dir}/jams-devnode-${version#v}"
+  test -s "${bin_dir}/jams-devnode-${version#v}.licenses.txt"
+fi
 
 printf 'INSTALLER_TESTS=PASS\n'

@@ -66,6 +66,16 @@ jams --help
 jams toolchain verify
 ```
 
+For releases that include the DevNode runtime, on Ubuntu 24.04 x86-64 run:
+
+```bash
+jams dev --demo
+```
+
+The first start downloads the pinned engine and verifies its SHA-256. The
+packaged runtime and demo require no JamScript checkout, Python installation,
+or build toolchain. See [the DevNode guide](../tools/jambda-probe/DEVNODE.md).
+
 For a configured local MiniJAM network:
 
 ```bash
@@ -86,6 +96,8 @@ Users who do not want to pipe a script into Bash can install manually:
    matching `backend-v...` GitHub Release.
 3. Verify both checksums.
 4. Install `jams` and `jamscript-service-backend` into a directory on `PATH`.
+   If the CLI archive includes a versioned `jams-devnode-*` runtime and notices,
+   place those files next to `jams` as well.
 5. Run `jams toolchain install` and `jams toolchain verify`.
 
 The managed toolchain remains a digest-addressed `.tar.zst` release asset
