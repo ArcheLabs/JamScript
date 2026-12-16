@@ -12,8 +12,13 @@ for variable in LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH; do
   fi
 done
 
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
+apt_sources=()
+if [[ "${GITHUB_ACTIONS:-}" == true && -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+  # These build dependencies all come from the Ubuntu archive.
+  apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+fi
+sudo apt-get "${apt_sources[@]}" update
+sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends \
   build-essential curl jq pkg-config ripgrep xz-utils zstd patchelf cmake
 
 rm -rf -- "${LLVM_OUT}"

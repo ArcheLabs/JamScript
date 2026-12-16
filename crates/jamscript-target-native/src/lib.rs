@@ -82,7 +82,7 @@ const RESERVED: [&str; 12] = [
     "action",
     "publicAction",
 ];
-fn bodies<'a>(ast: &'a Module) -> Result<BTreeMap<String, &'a BlockStmt>> {
+fn bodies(ast: &Module) -> Result<BTreeMap<String, &BlockStmt>> {
     let mut imports = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut names = BTreeSet::from(RESERVED);
