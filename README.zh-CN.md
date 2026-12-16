@@ -24,6 +24,20 @@ JamScript 提供构建 JAM 服务所需的语言、编译器、CLI 和客户端 
 | [Jambda DevNode](tools/jambda-probe/DEVNODE.md) | 用 `jams dev` 在本机运行单个原生服务，将状态、调用队列和回执保存在 SQLite 中 | 本地提交 |
 | [已发布的 MiniJAM 流程](https://docs.minijam.xyz/zh-CN/docs/jamscript) | 使用发行版 CLI、托管编译器和 Backend，接入配置好的 MiniJAM 网络 | 取决于所配置的网络 |
 
+## 通过官方安装器运行 DevNode
+
+在 Ubuntu 24.04 x86-64（glibc 2.39 或更新版本）上，支持 DevNode 的发行版
+会随 CLI 安装独立运行时和预编译计数器。安装后直接启动：
+
+```bash
+curl -fsSL https://install.minijam.xyz/jamscript | bash
+export PATH="$HOME/.local/bin:$PATH"
+jams dev --demo
+```
+
+首次启动会下载锁定的执行器并校验 SHA-256。要运行自己的原生服务，
+请通过 `jams dev --artifact /path/to/artifact --data /path/to/data` 提供编译产物。
+
 ## 启动 DevNode
 
 使用 Linux x86-64 和 JamScript 源码。按

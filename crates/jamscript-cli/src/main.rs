@@ -251,13 +251,31 @@ struct NativeConfig {
     include_dirs: Vec<String>,
 }
 
+fn devnode_command(executable: &Path) -> Result<std::process::Command> {
+    let directory = executable
+        .parent()
+        .context("missing JamScript executable directory")?;
+    let packaged = directory.join(concat!("jams-devnode-", env!("JAMSCRIPT_RELEASE_VERSION")));
+    if packaged.is_file() {
+        return Ok(std::process::Command::new(packaged));
+    }
+
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/jambda-probe/dev.py");
+    if !entry.is_file() {
+        bail!("DevNode runtime is not installed. Install a DevNode-enabled Linux x86-64 JamScript release");
+    }
+    let mut command = std::process::Command::new("python3");
+    command.arg("-B").arg(entry);
+    Ok(command)
+}
+
 fn main() -> Result<()> {
     match Cli::parse().command {
         CommandKind::Dev { args } => {
-            let entry =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/jambda-probe/dev.py");
-            let mut cmd = std::process::Command::new("python3");
-            cmd.arg("-B").arg(entry).args(args);
+            let mut cmd = devnode_command(
+                &std::env::current_exe().context("locating the JamScript executable")?,
+            )?;
+            cmd.args(args);
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;

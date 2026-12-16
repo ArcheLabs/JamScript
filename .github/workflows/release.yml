@@ -286,6 +286,12 @@ jobs:
           test -x "${JAMSCRIPT_CLANG}"
           test -x "${JAMSCRIPT_LLVM_AR}"
           test -x "${JAMSCRIPT_LLVM_LD}"
+      - name: Prepare the Linux DevNode packaging tools
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          sudo apt-get install -y --no-install-recommends python3.12-venv
+          rustup component add rust-src
+          cargo install cargo-jam-build --version 0.2.0 --locked
       - name: Build the CLI once from the exact source
         shell: bash
         run: |
@@ -330,6 +336,9 @@ jobs:
           test "$(find "${cli_check}" -maxdepth 1 -type f -name 'jamscript-service-*' | wc -l | tr -d ' ')" -eq 0
           "${cli_check}/jams" --version
           "${cli_check}/jams" --help >/dev/null
+          if [[ "${{ matrix.platform }}" == linux-x86_64 ]]; then
+            ./scripts/release/smoke-packaged-devnode.sh "${cli_check}/jams"
+          fi
           echo "CLI_${{ matrix.platform == 'linux-x86_64' && 'LINUX' || 'MACOS' }}_BUILT=PASS"
       - name: Validate released Ownership consumer topology
         shell: bash

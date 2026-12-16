@@ -24,6 +24,22 @@ workflow for its wallet, transfers, faucet, and liquidity pools.
 | [Jambda DevNode](tools/jambda-probe/DEVNODE.md) | Run one native service locally with `jams dev` and persist state, queued calls, and receipts in SQLite | Local commit |
 | [Published MiniJAM workflow](https://docs.minijam.xyz/zh-CN/docs/jamscript) | Use the release CLI, managed compiler, and backend with a configured MiniJAM profile | Depends on the configured network |
 
+## DevNode with the official installer
+
+On Ubuntu 24.04 x86-64 (glibc 2.39 or newer), a DevNode-enabled release
+installs a self-contained runtime and counter example alongside the CLI.
+Install with the official installer and run:
+
+```bash
+curl -fsSL https://install.minijam.xyz/jamscript | bash
+export PATH="$HOME/.local/bin:$PATH"
+jams dev --demo
+```
+
+On first launch, DevNode downloads the pinned execution engine and verifies
+its SHA-256. To run your own native service, provide its compiled directory
+with `jams dev --artifact /path/to/artifact --data /path/to/data`.
+
 ## Quick start with DevNode
 
 Use Linux x86-64 and build from the JamScript source checkout.

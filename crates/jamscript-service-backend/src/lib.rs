@@ -2658,12 +2658,11 @@ fn build_external_witnesses(
         .iter()
         .map(|(service_id, keys)| {
             let record = state.registry.get(*service_id)?.clone();
-            let root = managed_root_at(network, context, *service_id)?
-                .ok_or_else(|| {
-                    BackendError::Rpc(format!(
-                        "external Service {service_id} has no finalized managed-state commitment"
-                    ))
-                })?;
+            let root = managed_root_at(network, context, *service_id)?.ok_or_else(|| {
+                BackendError::Rpc(format!(
+                    "external Service {service_id} has no finalized managed-state commitment"
+                ))
+            })?;
             if state.current_root(*service_id)? != root {
                 return Err(BackendError::StateNotMaterialized);
             }

@@ -123,10 +123,12 @@ backend_release_base="https://github.com/${INSTALLER_REPOSITORY}/releases/downlo
 tmp="$(mktemp -d)"
 new_jams_path=''
 new_backend_path=''
+new_devnode_path=''
 cleanup() {
   rm -rf "$tmp"
   [[ -z "$new_jams_path" ]] || rm -f "$new_jams_path"
   [[ -z "$new_backend_path" ]] || rm -f "$new_backend_path"
+  [[ -z "$new_devnode_path" ]] || rm -f "$new_devnode_path"
 }
 trap cleanup EXIT
 
@@ -213,6 +215,14 @@ test -f "$cli_extract/README.md" || fail 'release archive does not contain READM
 test ! -e "$cli_extract/jamscript" || fail 'legacy jamscript executable unexpectedly present'
 test ! -e "$cli_extract/jamscript-service-backend" || fail 'backend executable must not be in the JamScript CLI archive'
 
+devnode_name="jams-devnode-${version#v}"
+devnode_binary="${cli_extract}/${devnode_name}"
+if [[ -e "$devnode_binary" ]]; then
+  [[ "$platform" == 'linux-x86_64' && -f "$devnode_binary" && -x "$devnode_binary" && ! -L "$devnode_binary" ]] || \
+    fail 'invalid bundled Linux DevNode runtime'
+  test -f "${devnode_binary}.licenses.txt" || fail 'missing DevNode runtime license notices'
+fi
+
 backend_binary=''
 if [[ -f "$backend_archive_path" ]]; then
   backend_extract="${tmp}/backend-extract"
@@ -235,6 +245,14 @@ if [[ -n "$backend_binary" ]]; then
   install -m 0755 "$backend_binary" "$new_backend_path"
 fi
 
+if [[ -x "$devnode_binary" ]]; then
+  new_devnode_path="${bin_dir}/.${devnode_name}.new.$$"
+  install -m 0644 "${devnode_binary}.licenses.txt" "${bin_dir}/${devnode_name}.licenses.txt"
+  install -m 0755 "$devnode_binary" "$new_devnode_path"
+  mv -f "$new_devnode_path" "${bin_dir}/${devnode_name}"
+  new_devnode_path=''
+fi
+
 mv -f "$new_jams_path" "$installed_jams"
 new_jams_path=''
 
@@ -245,6 +263,9 @@ fi
 
 printf 'JamScript installer\nRelease:  %s\nPlatform: %s\n\n' "$version" "$platform"
 printf 'CLI verified and installed at %s\n' "$installed_jams"
+if [[ -x "$devnode_binary" ]]; then
+  printf 'DevNode runtime installed at %s\n' "${bin_dir}/${devnode_name}"
+fi
 if [[ -n "$backend_binary" ]]; then
   printf 'Backend verified and installed at %s\n' "$installed_backend"
 fi
