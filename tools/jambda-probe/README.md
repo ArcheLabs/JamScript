@@ -26,9 +26,10 @@ JAM_NATIVE_OUT="$out/counter" scripts/build-jam-native.sh examples/jam-native-co
 tools/jambda-probe/run.sh "$out/counter/jam-native-service.jam"
 ```
 
-## Run with a prebuilt engine
+## Download the engine manually
 
-Download the archive and `SHA256SUMS` for Linux x86-64 with glibc 2.34 or
+`jams dev` downloads and verifies the pinned engine automatically when no local
+probe is available. For offline installation, download the archive and `SHA256SUMS` for Linux x86-64 with glibc 2.34 or
 newer. Verify the archive before extracting it. The same executable can be
 passed to Locus deployment scripts through `ENGINE`.
 [DevNode probe 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)

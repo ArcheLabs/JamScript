@@ -6,9 +6,9 @@
 
 本工具用 Jambda TinySpec 和解释器执行 JamScript 的原生 JAM 产物。它只运行受信任的测试文件。无需 MiniJAM、节点 RPC、验证者或线上密钥。
 
-## 使用预编译执行器
+## 手动安装预编译执行器
 
-下载 Linux x86-64（glibc 2.34 或更高版本）的压缩包和 `SHA256SUMS`。
+本机没有执行器时，`jams dev` 会自动下载并校验。若要离线安装，可预先下载 Linux x86-64（glibc 2.34 或更高版本）的压缩包和 `SHA256SUMS`。
 运行 `sha256sum -c SHA256SUMS` 后解压。每次启动 `jams dev` 时用
 `--engine` 指向解压后的 `probe`。Locus 部署可通过 `ENGINE` 指定同一个文件。
 [DevNode 预编译执行器 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)

@@ -6,7 +6,7 @@
 
 ## 首次运行
 
-在 JamScript 源码根目录准备 [Jambda 和 Rust 工具链](README.md)。使用虚拟环境安装 Python 依赖，设置 JAMBDA_DIR 指向指定提交的 Jambda。首次启动编译本地执行器。首次部署需要新的数据目录。构建服务时使用独立工作目录，避免干扰其他原生构建。
+在 JamScript 源码根目录准备 [Rust 工具链](README.md)，在虚拟环境中安装 Python 依赖。Linux x86-64（glibc 2.34 或更新版本）首次启动时，如无本地执行器，会自动下载并校验锁定版本。首次部署需要新的数据目录。
 
 ```bash
 python3 -m pip install -r tools/jam-native/requirements.txt
@@ -16,10 +16,10 @@ jams native build examples/jam-native-counter/service.ts --output .jams/dev/coun
 jams dev --artifact .jams/dev/counter --data .jams/dev/db --service 1000
 ```
 
-后续启动只需指定相同的 --data。用 --engine 指定已经编译好的可信执行器可以跳过每次构建。默认 cargo 目标目录下的执行器是 tools/jambda-probe/target/debug/probe。
+后续启动只需指定相同的 `--data`。显式指定的 `--engine` 优先，其次使用本机已编译的执行器。自动下载时会校验归档和二进制，再将执行器缓存到 `$XDG_CACHE_HOME/jamscript/engines`，默认位于 `~/.cache/jamscript/engines`。缓存可离线复用。
 
 ```bash
-jams dev --data .jams/dev/db --engine tools/jambda-probe/target/debug/probe
+jams dev --data .jams/dev/db
 ```
 
 每个目录对应一个 SQLite 数据库，保存服务编号、代码、ABI、队列、状态和回执。启动会校验代码哈希。传入不同服务、ABI 或产物会失败。需要更换服务时使用新目录。签名钱包每次新部署使用独立签名域，不能复用线上服务或测试向量的密钥。停止节点后备份整个数据目录，包括可能存在的 WAL 文件。
