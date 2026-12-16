@@ -28,10 +28,18 @@ tools/jambda-probe/run.sh "$out/counter/jam-native-service.jam"
 
 ## Run with a prebuilt engine
 
-If you have an approved, compatible `probe` executable from your project
-maintainer, pass its absolute path to `jams dev --engine`. This bypasses
-the private checkout and engine compilation. Verify its checksum and use
-the platform it was built for. This repository currently ships no public engine
-binary. Locus deployment scripts accept the same executable through `ENGINE`.
+Download the archive and `SHA256SUMS` for Linux x86-64 with glibc 2.34 or
+newer. Verify the archive before extracting it. The same executable can be
+passed to Locus deployment scripts through `ENGINE`.
+[DevNode probe 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf jamscript-devnode-probe-0.1.0-linux-x86_64.tar.gz
+export ENGINE="$PWD/jamscript-devnode-probe-0.1.0-linux-x86_64/probe"
+```
+
+Pass `--engine "$ENGINE"` on each invocation of `jams dev`. This path requires
+neither access to the private Jambda repository nor a local Jambda build.
 
 The probe implements a subset of the JAM host calls and uses synthetic work items. Its gas numbers are diagnostic. See the Chinese edition for the original wallet and interpreter acceptance record.

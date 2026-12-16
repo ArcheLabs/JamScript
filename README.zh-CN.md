@@ -30,8 +30,11 @@ JamScript 提供构建 JAM 服务所需的语言、编译器、CLI 和客户端 
 [Jambda 环境准备指南](tools/jambda-probe/README.md)安装 Python、锁定版本的
 Jambda、含 `rust-src` 的 Rust nightly 及 `cargo-jam-build`。
 编译执行器需要私有 Jambda 仓库的读取权限。将 `JAMBDA_DIR` 设为锁定提交的
-源码目录。若已有经批准且兼容的执行器，每次启动时可加上
-`--engine /absolute/path/to/probe`。以下命令从 JamScript 根目录运行。
+源码目录。Linux x86-64 用户可下载预编译执行器，并在每次启动时通过
+`--engine /absolute/path/to/probe` 指定该文件。
+[DevNode 预编译执行器 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)
+
+以下命令从 JamScript 根目录运行。
 
 ```bash
 python3 -m venv .venv

@@ -30,8 +30,9 @@ Use Linux x86-64 and build from the JamScript source checkout.
 Prepare Python, the pinned Jambda checkout, Rust nightly with `rust-src`,
 and `cargo-jam-build` using the [Jambda setup guide](tools/jambda-probe/README.md).
 Source builds of the engine require access to the private Jambda repository. Set
-`JAMBDA_DIR` to the pinned checkout. If you already have an approved compatible
-probe, add `--engine /absolute/path/to/probe` to each `jams dev` command.
+`JAMBDA_DIR` to the pinned checkout. Linux x86-64 users can download the prebuilt probe and pass its absolute path
+through `--engine` on each `jams dev` invocation.
+[DevNode probe 0.1.0](https://github.com/ArcheLabs/JamScript/releases/tag/devnode-probe-0.1.0)
 Run the following from the JamScript root.
 
 ```bash
