@@ -4,8 +4,8 @@
 
 DevNode runs a single native service on loopback port 8787 by default.
 Use trusted development artifacts. Keep the raw DevNode API on loopback.
-Install the Python requirements in a virtual environment and prepare an engine
-with the [engine setup guide](README.md).
+Install the Python requirements in a virtual environment and prepare the guest
+compiler using the [build guide](README.md).
 
 ## Initialize and restart
 
@@ -14,13 +14,14 @@ python3 -m pip install -r tools/jam-native/requirements.txt
 cargo build --locked -p jamscript-cli
 export PATH="$PWD/target/debug:$PATH"
 jams native build examples/jam-native-counter/service.ts --output .jams/dev/counter
-jams dev --artifact .jams/dev/counter --data .jams/dev/db --service 1000 --engine "$ENGINE"
+jams dev --artifact .jams/dev/counter --data .jams/dev/db --service 1000
 ```
 
-Set `ENGINE` to the absolute path of a compatible prebuilt or locally compiled
-probe. With private source available, set `JAMBDA_DIR` and omit `--engine` to
-build the probe at launch. Restart with `jams dev --data .jams/dev/db` and the
-same engine settings. A directory binds the service ID, code hash, ABI and state.
+An explicit `--engine` path takes precedence over a locally built probe.
+Without either, DevNode downloads the pinned Linux x86-64 release, verifies the
+archive and executable with embedded SHA-256 hashes, and caches the executable
+under `$XDG_CACHE_HOME/jamscript/engines` (default `~/.cache/jamscript/engines`).
+Restart with `jams dev --data .jams/dev/db`. Once cached, the engine works offline.
 Use a fresh directory to install a different service.
 
 ## Submit and read

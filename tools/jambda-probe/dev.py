@@ -3,15 +3,20 @@ import argparse
 import asyncio
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+from http.client import HTTPException
+from urllib.request import urlopen
 
 from aiohttp import web
 
@@ -19,6 +24,86 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "jam-native"))
 from gateway import address, application, unpack_request, wire
 from native_client import decode_value, encode_action
+
+
+PROBE_TAG = "devnode-probe-0.1.0"
+PROBE_PACKAGE = "jamscript-devnode-probe-0.1.0-linux-x86_64"
+PROBE_URL = f"https://github.com/ArcheLabs/JamScript/releases/download/{PROBE_TAG}/{PROBE_PACKAGE}.tar.gz"
+PROBE_ARCHIVE_SHA256 = "63dd7dcbe64d3a4e18d389efd01565241addf86e299e8404eb1df037de3b502e"
+PROBE_BINARY_SHA256 = "3f36af22814c2c416f6ddb81a689a1008f5c6e7f2a020cb3299fed6a00164406"
+PROBE_ARCHIVE_LIMIT = 2 * 1024 * 1024
+PROBE_BINARY_LIMIT = 8 * 1024 * 1024
+
+
+def is_executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def cached_probe_is_valid(path):
+    if not is_executable(path) or path.is_symlink():
+        return False
+    with path.open("rb") as file:
+        binary = file.read(PROBE_BINARY_LIMIT + 1)
+    return (len(binary) <= PROBE_BINARY_LIMIT
+            and hashlib.sha256(binary).hexdigest() == PROBE_BINARY_SHA256)
+
+
+def download_probe(directory):
+    print(f"Downloading JamScript DevNode engine {PROBE_TAG} (Linux x86-64)", file=sys.stderr)
+    try:
+        with urlopen(PROBE_URL, timeout=30) as response:
+            archive = response.read(PROBE_ARCHIVE_LIMIT + 1)
+    except (OSError, HTTPException) as exc:
+        raise ValueError(f"could not download {PROBE_TAG}: {exc}; retry or supply --engine") from exc
+    if (len(archive) > PROBE_ARCHIVE_LIMIT
+            or hashlib.sha256(archive).hexdigest() != PROBE_ARCHIVE_SHA256):
+        raise ValueError(f"{PROBE_TAG} archive SHA-256 mismatch")
+
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        member = tar.getmember(f"{PROBE_PACKAGE}/probe")
+        if not member.isfile() or member.size > PROBE_BINARY_LIMIT:
+            raise ValueError(f"{PROBE_TAG} archive has an invalid probe")
+        with tar.extractfile(member) as file:
+            binary = file.read()
+    if hashlib.sha256(binary).hexdigest() != PROBE_BINARY_SHA256:
+        raise ValueError(f"{PROBE_TAG} probe SHA-256 mismatch")
+
+    engine = directory / "probe"
+    with tempfile.TemporaryDirectory(dir=directory) as temporary:
+        pending = Path(temporary) / "probe"
+        pending.write_bytes(binary)
+        pending.chmod(0o700)
+        pending.replace(engine)
+    return engine
+
+
+def resolve_engine(explicit):
+    if explicit is not None:
+        if not is_executable(explicit):
+            raise ValueError(f"--engine is not an executable file: {explicit}")
+        return explicit.resolve()
+
+    local = Path(os.getenv("CARGO_TARGET_DIR", HERE / "target")) / "debug/probe"
+    if is_executable(local):
+        return local.resolve()
+
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        raise ValueError("automatic DevNode engine download requires Linux x86-64; supply --engine")
+    libc, version = platform.libc_ver()
+    if libc != "glibc" or tuple(map(int, version.split("."))) < (2, 34):
+        raise ValueError("the downloadable engine requires glibc 2.34 or newer; supply --engine")
+
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME", ""))
+    if not cache_home.is_absolute():
+        cache_home = Path.home() / ".cache"
+    directory = cache_home / "jamscript" / "engines" / PROBE_TAG / "linux-x86_64"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    engine = directory / "probe"
+    with (directory / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if cached_probe_is_valid(engine):
+            return engine
+        return download_probe(directory)
 
 
 def digest(data):
@@ -262,13 +347,8 @@ def run(args, configure=None):
             raise ValueError("stored deployment mismatch")
         code = Path(tmp) / "service.jam"
         code.write_bytes(blob)
-        engine = args.engine
-        if engine is None:
-            subprocess.run([HERE / "run.sh", "--build-only"], check=True)
-            engine = Path(os.getenv("CARGO_TARGET_DIR", HERE / "target")) / "debug/probe"
-        if not engine.is_file() or not os.access(engine, os.X_OK):
-            raise ValueError("missing executable --engine")
-        node = Node(db, engine.resolve(), code, sid, abi)
+        engine = resolve_engine(args.engine)
+        node = Node(db, engine, code, sid, abi)
         app = application(node, args.port, origin=getattr(args, "origin", None), service_handler=node.service)
         app.router.add_get("/v1/health", node.health)
         if configure:
@@ -287,8 +367,8 @@ if __name__ == "__main__":
     parser.add_argument("--artifact", type=Path, help="native service directory on first start")
     parser.add_argument("--service", type=int, help="service ID (default 1000)")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--engine", type=Path, help="prebuilt Jambda probe")
+    parser.add_argument("--engine", type=Path, help="use this engine instead of the local or downloaded probe")
     try:
         run(parser.parse_args())
-    except (ValueError, OSError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+    except (ValueError, OSError, sqlite3.Error, subprocess.CalledProcessError, tarfile.TarError) as exc:
         parser.error(str(exc))
