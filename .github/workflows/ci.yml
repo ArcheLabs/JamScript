@@ -9,7 +9,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - run: |
+        if ! command -v rg >/dev/null 2>&1; then
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install -y ripgrep
+        fi
       - run: ./scripts/check-ownership-boundary.sh
 
   installer:
@@ -32,7 +37,12 @@ jobs:
         with:
           toolchain: nightly-2026-05-02
       - name: Install distribution check tools
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_sources[@]}" update
+            sudo apt-get "${apt_sources[@]}" install -y ripgrep
+          fi
       - run: ./scripts/check-toolchain-distribution.sh
 
   stage1-boundary:
