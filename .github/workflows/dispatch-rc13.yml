@@ -1,0 +1,71 @@
+name: Coordinate JamScript 0.1.0-rc.13 release
+on:
+  push:
+    branches: [distribution/dispatch-rc13-pr65]
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+concurrency:
+  group: dispatch-jamscript-0.1.0-rc.13
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      GH_REPO: ArcheLabs/JamScript
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Dispatch the official workflows against the merged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=v0.1.0-rc.13
+          head=dfab0f3daf7e563211d6017aa3946b92ab68cbd7
+          source_sha=''
+          for _ in {1..120}; do
+            pr=$(gh pr view 65 --json state,mergedAt,mergeCommit,headRefOid)
+            test "$(jq -r '.headRefOid' <<<"$pr")" = "$head"
+            case "$(jq -r '.state' <<<"$pr")" in
+              MERGED) source_sha=$(jq -er '.mergeCommit.oid' <<<"$pr"); break;;
+              CLOSED) echo "Packaging PR closed without merge"; exit 1;;
+            esac
+            sleep 15
+          done
+          test -n "$source_sha"
+          test "$source_sha" = e5531e4867a10ea9c3e015569cc6bb50bda31a60
+          verify_main() {
+            test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$source_sha"
+          }
+          find_run() {
+            gh run list --workflow "$1" --commit "$source_sha" --event "$2" --limit 10 \
+              --json databaseId,status,conclusion --jq '.[0].databaseId // empty'
+          }
+          wait_for_run() {
+            local id
+            for _ in {1..24}; do
+              id=$(find_run "$1" "$2")
+              if [[ -n "$id" ]]; then
+                echo "Watching https://github.com/$GH_REPO/actions/runs/$id"
+                gh run watch "$id" --interval 20 --exit-status
+                return
+              fi
+              sleep 5
+            done
+            echo "No $1 $2 run found on $source_sha" >&2
+            return 1
+          }
+          verify_main
+          if [[ -z "$(find_run minijam-network-e2e.yml workflow_dispatch)" ]]; then
+            gh workflow run minijam-network-e2e.yml --ref main
+          fi
+          wait_for_run ci.yml push
+          wait_for_run minijam-network-e2e.yml workflow_dispatch
+          verify_main
+          gh workflow run backend-release.yml --ref main -f "version=backend-$version"
+          wait_for_run backend-release.yml workflow_dispatch
+          verify_main
+          gh workflow run release.yml --ref main -f "version=$version"
+          wait_for_run release.yml workflow_dispatch
+          gh release view "$version" --json url,tagName,assets
